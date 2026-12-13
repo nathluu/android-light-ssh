@@ -35,6 +35,9 @@ android {
     shaders = false
   }
 
+  // The vendored emulator calls android.util/graphics statics; JVM tests get default values.
+  testOptions { unitTests.isReturnDefaultValues = true }
+
   packaging {
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -96,6 +99,9 @@ dependencies {
   ksp(libs.androidx.room.compiler)
   implementation(libs.androidx.datastore.preferences)
   androidTestImplementation(libs.androidx.room.testing)
+
+  // Terminal engine (vendored Termux, DESIGN.md §6)
+  implementation(project(":terminal"))
 
   // SSH
   implementation(libs.ssh.jsch)

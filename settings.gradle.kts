@@ -33,3 +33,4 @@ plugins {
 rootProject.name = "android-light-ssh"
 
 include(":app")
+include(":terminal")

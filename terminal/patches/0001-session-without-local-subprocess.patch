@@ -1,0 +1,371 @@
+diff --git a/terminal/src/main/java/com/termux/terminal/JNI.java b/terminal/src/main/java/com/termux/terminal/JNI.java
+deleted file mode 100644
+index e2fc477b912c151be1b6f57706fcf7b3e7e43285..0000000000000000000000000000000000000000
+--- a/terminal/src/main/java/com/termux/terminal/JNI.java
++++ /dev/null
+@@ -1,41 +0,0 @@
+-package com.termux.terminal;
+-
+-/**
+- * Native methods for creating and managing pseudoterminal subprocesses. C code is in jni/termux.c.
+- */
+-final class JNI {
+-
+-    static {
+-        System.loadLibrary("termux");
+-    }
+-
+-    /**
+-     * Create a subprocess. Differs from {@link ProcessBuilder} in that a pseudoterminal is used to communicate with the
+-     * subprocess.
+-     * <p/>
+-     * Callers are responsible for calling {@link #close(int)} on the returned file descriptor.
+-     *
+-     * @param cmd       The command to execute
+-     * @param cwd       The current working directory for the executed command
+-     * @param args      An array of arguments to the command
+-     * @param envVars   An array of strings of the form "VAR=value" to be added to the environment of the process
+-     * @param processId A one-element array to which the process ID of the started process will be written.
+-     * @return the file descriptor resulting from opening /dev/ptmx master device. The sub process will have opened the
+-     * slave device counterpart (/dev/pts/$N) and have it as stdint, stdout and stderr.
+-     */
+-    public static native int createSubprocess(String cmd, String cwd, String[] args, String[] envVars, int[] processId, int rows, int columns, int cellWidth, int cellHeight);
+-
+-    /** Set the window size for a given pty, which allows connected programs to learn how large their screen is. */
+-    public static native void setPtyWindowSize(int fd, int rows, int cols, int cellWidth, int cellHeight);
+-
+-    /**
+-     * Causes the calling thread to wait for the process associated with the receiver to finish executing.
+-     *
+-     * @return if >= 0, the exit status of the process. If < 0, the signal causing the process to stop negated.
+-     */
+-    public static native int waitFor(int processId);
+-
+-    /** Close a file descriptor through the close(2) system call. */
+-    public static native void close(int fileDescriptor);
+-
+-}
+diff --git a/terminal/src/main/java/com/termux/terminal/TerminalSession.java b/terminal/src/main/java/com/termux/terminal/TerminalSession.java
+index 324e0bc01b69fe232128e03d80e147760820ffe0..8e71a2aa8f47a0846bad78a5b26b03da419e222e 100644
+--- a/terminal/src/main/java/com/termux/terminal/TerminalSession.java
++++ b/terminal/src/main/java/com/termux/terminal/TerminalSession.java
+@@ -1,89 +1,37 @@
+ package com.termux.terminal;
+ 
+-import android.annotation.SuppressLint;
+-import android.os.Handler;
+-import android.os.Message;
+-import android.system.ErrnoException;
+-import android.system.Os;
+-import android.system.OsConstants;
+-
+-import java.io.File;
+-import java.io.FileDescriptor;
+-import java.io.FileInputStream;
+-import java.io.FileOutputStream;
+-import java.io.IOException;
+-import java.io.InputStream;
+-import java.lang.reflect.Field;
+-import java.nio.charset.StandardCharsets;
+ import java.util.UUID;
+ 
+ /**
+- * A terminal session, consisting of a process coupled to a terminal interface.
++ * A terminal session: a {@link TerminalEmulator} coupled to a byte transport supplied by a subclass.
+  * <p>
+- * The subprocess will be executed by the constructor, and when the size is made known by a call to
+- * {@link #updateSize(int, int, int, int)} terminal emulation will begin and threads will be spawned to handle the subprocess I/O.
+- * All terminal emulation and callback methods will be performed on the main thread.
++ * Light SSH patch (terminal/patches/0001): upstream runs a local subprocess through JNI. Here the
++ * transport is abstract, e.g. an SSH channel. Subclasses implement {@link #write(byte[], int, int)},
++ * {@link #isRunning()}, {@link #finishIfRunning()} and {@link #onSizeChanged(int, int, int, int)}, and
++ * feed remote output with {@link #appendToEmulator(byte[], int)} on the main thread.
+  * <p>
+- * The child process may be exited forcefully by using the {@link #finishIfRunning()} method.
++ * All terminal emulation and callback methods must be performed on the main thread.
+  * <p>
+  * NOTE: The terminal session may outlive the EmulatorView, so be careful with callbacks!
+  */
+-public final class TerminalSession extends TerminalOutput {
+-
+-    private static final int MSG_NEW_INPUT = 1;
+-    private static final int MSG_PROCESS_EXITED = 4;
++public abstract class TerminalSession extends TerminalOutput {
+ 
+     public final String mHandle = UUID.randomUUID().toString();
+ 
+     TerminalEmulator mEmulator;
+ 
+-    /**
+-     * A queue written to from a separate thread when the process outputs, and read by main thread to process by
+-     * terminal emulator.
+-     */
+-    final ByteQueue mProcessToTerminalIOQueue = new ByteQueue(4096);
+-    /**
+-     * A queue written to from the main thread due to user interaction, and read by another thread which forwards by
+-     * writing to the {@link #mTerminalFileDescriptor}.
+-     */
+-    final ByteQueue mTerminalToProcessIOQueue = new ByteQueue(4096);
+-    /** Buffer to write translate code points into utf8 before writing to mTerminalToProcessIOQueue */
++    /** Buffer to write translate code points into utf8 before writing. */
+     private final byte[] mUtf8InputBuffer = new byte[5];
+ 
+     /** Callback which gets notified when a session finishes or changes title. */
+     TerminalSessionClient mClient;
+ 
+-    /** The pid of the shell process. 0 if not started and -1 if finished running. */
+-    int mShellPid;
+-
+-    /** The exit status of the shell process. Only valid if ${@link #mShellPid} is -1. */
+-    int mShellExitStatus;
+-
+-    /**
+-     * The file descriptor referencing the master half of a pseudo-terminal pair, resulting from calling
+-     * {@link JNI#createSubprocess(String, String, String[], String[], int[], int, int, int, int)}.
+-     */
+-    private int mTerminalFileDescriptor;
+-
+     /** Set by the application for user identification of session, not by terminal. */
+     public String mSessionName;
+ 
+-    final Handler mMainThreadHandler = new MainThreadHandler();
+-
+-    private final String mShellPath;
+-    private final String mCwd;
+-    private final String[] mArgs;
+-    private final String[] mEnv;
+     private final Integer mTranscriptRows;
+ 
+-
+-    private static final String LOG_TAG = "TerminalSession";
+-
+-    public TerminalSession(String shellPath, String cwd, String[] args, String[] env, Integer transcriptRows, TerminalSessionClient client) {
+-        this.mShellPath = shellPath;
+-        this.mCwd = cwd;
+-        this.mArgs = args;
+-        this.mEnv = env;
++    protected TerminalSession(Integer transcriptRows, TerminalSessionClient client) {
+         this.mTranscriptRows = transcriptRows;
+         this.mClient = client;
+     }
+@@ -99,16 +47,19 @@ public final class TerminalSession extends TerminalOutput {
+             mEmulator.updateTerminalSessionClient(client);
+     }
+ 
+-    /** Inform the attached pty of the new size and reflow or initialize the emulator. */
++    /** Inform the remote pty of the new size and reflow or initialize the emulator. */
+     public void updateSize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
+         if (mEmulator == null) {
+             initializeEmulator(columns, rows, cellWidthPixels, cellHeightPixels);
+         } else {
+-            JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
+             mEmulator.resize(columns, rows, cellWidthPixels, cellHeightPixels);
+         }
++        onSizeChanged(columns, rows, cellWidthPixels, cellHeightPixels);
+     }
+ 
++    /** Called after the terminal size changed (and on first layout); forward it to the remote pty. */
++    protected abstract void onSizeChanged(int columns, int rows, int cellWidthPixels, int cellHeightPixels);
++
+     /** The terminal title as set through escape sequences or null if none set. */
+     public String getTitle() {
+         return (mEmulator == null) ? null : mEmulator.getTitle();
+@@ -122,60 +73,13 @@ public final class TerminalSession extends TerminalOutput {
+      */
+     public void initializeEmulator(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
+         mEmulator = new TerminalEmulator(this, columns, rows, cellWidthPixels, cellHeightPixels, mTranscriptRows, mClient);
+-
+-        int[] processId = new int[1];
+-        mTerminalFileDescriptor = JNI.createSubprocess(mShellPath, mCwd, mArgs, mEnv, processId, rows, columns, cellWidthPixels, cellHeightPixels);
+-        mShellPid = processId[0];
+-
+-        final FileDescriptor terminalFileDescriptorWrapped = wrapFileDescriptor(mTerminalFileDescriptor, mClient);
+-
+-        new Thread("TermSessionInputReader[pid=" + mShellPid + "]") {
+-            @Override
+-            public void run() {
+-                try (InputStream termIn = new FileInputStream(terminalFileDescriptorWrapped)) {
+-                    final byte[] buffer = new byte[4096];
+-                    while (true) {
+-                        int read = termIn.read(buffer);
+-                        if (read == -1) return;
+-                        if (!mProcessToTerminalIOQueue.write(buffer, 0, read)) return;
+-                        mMainThreadHandler.sendEmptyMessage(MSG_NEW_INPUT);
+-                    }
+-                } catch (Exception e) {
+-                    // Ignore, just shutting down.
+-                }
+-            }
+-        }.start();
+-
+-        new Thread("TermSessionOutputWriter[pid=" + mShellPid + "]") {
+-            @Override
+-            public void run() {
+-                final byte[] buffer = new byte[4096];
+-                try (FileOutputStream termOut = new FileOutputStream(terminalFileDescriptorWrapped)) {
+-                    while (true) {
+-                        int bytesToWrite = mTerminalToProcessIOQueue.read(buffer, true);
+-                        if (bytesToWrite == -1) return;
+-                        termOut.write(buffer, 0, bytesToWrite);
+-                    }
+-                } catch (IOException e) {
+-                    // Ignore.
+-                }
+-            }
+-        }.start();
+-
+-        new Thread("TermSessionWaiter[pid=" + mShellPid + "]") {
+-            @Override
+-            public void run() {
+-                int processExitCode = JNI.waitFor(mShellPid);
+-                mMainThreadHandler.sendMessage(mMainThreadHandler.obtainMessage(MSG_PROCESS_EXITED, processExitCode));
+-            }
+-        }.start();
+-
+     }
+ 
+-    /** Write data to the shell process. */
+-    @Override
+-    public void write(byte[] data, int offset, int count) {
+-        if (mShellPid > 0) mTerminalToProcessIOQueue.write(data, offset, count);
++    /** Feed bytes received from the transport into the emulator. Main thread only. */
++    public void appendToEmulator(byte[] data, int length) {
++        if (mEmulator == null) return;
++        mEmulator.append(data, length);
++        notifyScreenUpdate();
+     }
+ 
+     /** Write the Unicode code point to the terminal encoded in UTF-8. */
+@@ -230,43 +134,15 @@ public final class TerminalSession extends TerminalOutput {
+         notifyScreenUpdate();
+     }
+ 
+-    /** Finish this terminal session by sending SIGKILL to the shell. */
+-    public void finishIfRunning() {
+-        if (isRunning()) {
+-            try {
+-                Os.kill(mShellPid, OsConstants.SIGKILL);
+-            } catch (ErrnoException e) {
+-                Logger.logWarn(mClient, LOG_TAG, "Failed sending SIGKILL: " + e.getMessage());
+-            }
+-        }
+-    }
+-
+-    /** Cleanup resources when the process exits. */
+-    void cleanupResources(int exitStatus) {
+-        synchronized (this) {
+-            mShellPid = -1;
+-            mShellExitStatus = exitStatus;
+-        }
+-
+-        // Stop the reader and writer threads, and close the I/O streams
+-        mTerminalToProcessIOQueue.close();
+-        mProcessToTerminalIOQueue.close();
+-        JNI.close(mTerminalFileDescriptor);
+-    }
++    /** Finish this terminal session, closing the transport. */
++    public abstract void finishIfRunning();
+ 
+     @Override
+     public void titleChanged(String oldTitle, String newTitle) {
+         mClient.onTitleChanged(this);
+     }
+ 
+-    public synchronized boolean isRunning() {
+-        return mShellPid != -1;
+-    }
+-
+-    /** Only valid if not {@link #isRunning()}. */
+-    public synchronized int getExitStatus() {
+-        return mShellExitStatus;
+-    }
++    public abstract boolean isRunning();
+ 
+     @Override
+     public void onCopyTextToClipboard(String text) {
+@@ -288,85 +164,4 @@ public final class TerminalSession extends TerminalOutput {
+         mClient.onColorsChanged(this);
+     }
+ 
+-    public int getPid() {
+-        return mShellPid;
+-    }
+-
+-    /** Returns the shell's working directory or null if it was unavailable. */
+-    public String getCwd() {
+-        if (mShellPid < 1) {
+-            return null;
+-        }
+-        try {
+-            final String cwdSymlink = String.format("/proc/%s/cwd/", mShellPid);
+-            String outputPath = new File(cwdSymlink).getCanonicalPath();
+-            String outputPathWithTrailingSlash = outputPath;
+-            if (!outputPath.endsWith("/")) {
+-                outputPathWithTrailingSlash += '/';
+-            }
+-            if (!cwdSymlink.equals(outputPathWithTrailingSlash)) {
+-                return outputPath;
+-            }
+-        } catch (IOException | SecurityException e) {
+-            Logger.logStackTraceWithMessage(mClient, LOG_TAG, "Error getting current directory", e);
+-        }
+-        return null;
+-    }
+-
+-    private static FileDescriptor wrapFileDescriptor(int fileDescriptor, TerminalSessionClient client) {
+-        FileDescriptor result = new FileDescriptor();
+-        try {
+-            Field descriptorField;
+-            try {
+-                descriptorField = FileDescriptor.class.getDeclaredField("descriptor");
+-            } catch (NoSuchFieldException e) {
+-                // For desktop java:
+-                descriptorField = FileDescriptor.class.getDeclaredField("fd");
+-            }
+-            descriptorField.setAccessible(true);
+-            descriptorField.set(result, fileDescriptor);
+-        } catch (NoSuchFieldException | IllegalAccessException | IllegalArgumentException e) {
+-            Logger.logStackTraceWithMessage(client, LOG_TAG, "Error accessing FileDescriptor#descriptor private field", e);
+-            System.exit(1);
+-        }
+-        return result;
+-    }
+-
+-    @SuppressLint("HandlerLeak")
+-    class MainThreadHandler extends Handler {
+-
+-        final byte[] mReceiveBuffer = new byte[4 * 1024];
+-
+-        @Override
+-        public void handleMessage(Message msg) {
+-            int bytesRead = mProcessToTerminalIOQueue.read(mReceiveBuffer, false);
+-            if (bytesRead > 0) {
+-                mEmulator.append(mReceiveBuffer, bytesRead);
+-                notifyScreenUpdate();
+-            }
+-
+-            if (msg.what == MSG_PROCESS_EXITED) {
+-                int exitCode = (Integer) msg.obj;
+-                cleanupResources(exitCode);
+-
+-                String exitDescription = "\r\n[Process completed";
+-                if (exitCode > 0) {
+-                    // Non-zero process exit.
+-                    exitDescription += " (code " + exitCode + ")";
+-                } else if (exitCode < 0) {
+-                    // Negated signal.
+-                    exitDescription += " (signal " + (-exitCode) + ")";
+-                }
+-                exitDescription += " - press Enter]";
+-
+-                byte[] bytesToWrite = exitDescription.getBytes(StandardCharsets.UTF_8);
+-                mEmulator.append(bytesToWrite, bytesToWrite.length);
+-                notifyScreenUpdate();
+-
+-                mClient.onSessionFinished(TerminalSession.this);
+-            }
+-        }
+-
+-    }
+-
+ }

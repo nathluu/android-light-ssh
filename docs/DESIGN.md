@@ -190,7 +190,11 @@ Run `./gradlew :app:connectedDebugAndroidTest` on a physical device before relea
 - **M3 SSH layer — done (JVM + Docker E2E tested).** `JschSshClient`/`JschSession`,
   `HostKeyVerifier` (TOFU), `UserPrompter`, `SshException` mapping, algorithm allow-list.
   E2E tests: `tools/test-sshd/run.sh` then `LIGHTSSH_E2E=1 ./gradlew :app:testDebugUnitTest`.
-- M4 Terminal (`:terminal`) — not started.
+- **M4 Terminal — done (JVM-tested; view untested on device).** `:terminal` vendored at Termux
+  v0.118.3 with one patch; `scripts/update-terminal.sh apply|check|diff`;
+  `TerminalSessionController` (reader thread → coalesced main-thread appends with 64 KiB
+  back-pressure, ordered writer channel, debounced resize, reattach on reconnect); `TerminalPane`
+  (TerminalView in `AndroidView`, clipboard, pinch zoom) and `ExtraKeysRow` (sticky one-shot Ctrl/Alt).
 - M5 Sessions + foreground service — not started (tapping a host does nothing yet).
 - M6 Settings screen, polish, release build — not started.
 
@@ -244,14 +248,21 @@ Upstream `TerminalSession` is `final` and spawns a **local** subprocess through 
 a remote byte stream. So:
 
 1. Copy `terminal-emulator` and `terminal-view` sources into `:terminal` at a pinned
-   upstream tag (see §6.2.1; never copy by hand).
-2. **Delete** the JNI layer and native code (`JNI.java`, `jni/` C sources, `ndk` config).
-3. Introduce an abstraction, e.g. `abstract class TerminalSessionBase : TerminalOutput`,
-   with what `TerminalView` needs: `getEmulator()`, `write(bytes)`, `updateSize(cols, rows,
-   cellW, cellH)`, `getTitle()`, `isRunning()`. Make `TerminalView` depend on it instead of
-   the concrete `TerminalSession`.
+   upstream tag (see §6.2.1; never copy by hand). The native `jni/` folder is not copied.
+2. One patch (`0001-session-without-local-subprocess.patch`): delete `JNI.java` and turn
+   `TerminalSession` into an **abstract**, transport-agnostic class. It keeps its name and every
+   method `TerminalView` uses, so **terminal-view needs no patch at all**. Subclasses implement
+   `write(byte[],int,int)`, `isRunning()`, `finishIfRunning()` and
+   `onSizeChanged(cols, rows, cellW, cellH)`, and feed remote output with
+   `appendToEmulator(bytes, len)` on the main thread. The pid, cwd, exit-status and JNI pieces are
+   removed.
 
-Steps 2–3 are our patches. They are kept as a patch series (§6.2.1), not as free edits.
+(The original plan of a `TerminalSessionBase` plus a `TerminalView` patch was dropped in M4: keeping
+the class name meant fewer and smaller patches.)
+
+Pinned upstream: **v0.118.3** (`5b657c6`). The module namespace is `com.termux.view`, because the
+view code imports `com.termux.view.R`. Upstream's 145 emulator unit tests run as
+`:terminal:testDebugUnitTest`.
 
 `:terminal` is the **only** place Java sources are allowed.
 
@@ -266,30 +277,29 @@ Layout:
 terminal/
 ├── UPSTREAM.md        Upstream repo URL, pinned tag + full commit SHA, import date,
 │                      list of upstream paths copied, license (Apache-2.0) note
-├── LICENSE, NOTICE    Copied from upstream; required by Apache-2.0. Never delete
+├── UPSTREAM-LICENSE.md  Upstream LICENSE.md verbatim (states terminal-* are Apache-2.0;
+│                      upstream ships no separate LICENSE/NOTICE in those folders). Never delete
 ├── patches/           Our changes, numbered and applied in order, one concern per patch:
-│   ├── 0001-remove-jni-subprocess.patch
-│   ├── 0002-add-terminal-session-base.patch
-│   └── 0003-terminalview-use-session-base.patch
+│   └── 0001-session-without-local-subprocess.patch
 ├── build.gradle.kts   Ours (not upstream). Uses the project's compile settings (Java 21)
 └── src/               GENERATED: upstream sources at the pinned tag + patches applied.
                        Committed to git, but never edited directly (see rules below)
 scripts/update-terminal.sh <tag>
 ```
 
-`scripts/update-terminal.sh <tag>` must:
+`scripts/update-terminal.sh` (implemented in M4) has three subcommands:
 
-1. Shallow-clone `https://github.com/termux/termux-app` at `<tag>` into a temp dir (in the
-   scratchpad, not the repo).
-2. Replace `terminal/src/` with the upstream `terminal-emulator/src` and `terminal-view/src`
-   contents (merged into one source set), and refresh `LICENSE`/`NOTICE`.
-3. Apply `terminal/patches/*.patch` in order with `git apply --3way`. Stop at the first
-   patch that fails, and print which one.
-4. Write `<tag>`, the resolved commit SHA and the date into `UPSTREAM.md`.
-5. Run `./gradlew :terminal:test :app:assembleDebug`.
-
-The script is idempotent: running it with the current pinned tag must produce no diff.
-That's how CI or a session checks that `src/` hasn't been hand-edited.
+- `apply <tag>`: shallow-clones upstream at `<tag>` into a temp dir, replaces `terminal/src/`
+  with the vendored paths (emulator + view `src/main/java`, view `res`, emulator `src/test/java`),
+  refreshes `UPSTREAM-LICENSE.md`, stages the pristine tree, and applies `patches/*.patch` in order
+  with `git apply --3way` (it stops at the first failure and names the patch). It then rewrites
+  `UPSTREAM.md` (tag, SHA, date, patch list) and leaves `terminal/` **staged** for review.
+- `check`: re-applies the pinned tag and fails if `terminal/src` differs from `HEAD`. This is
+  how a session (or CI) proves nobody hand-edited `src/`. Run it after committing.
+- `diff`: prints pristine (pinned tag) → current `terminal/src` as one patch. Use it to
+  regenerate a patch after resolving conflicts or changing our edit
+  (`scripts/update-terminal.sh diff > terminal/patches/0001-….patch`; with more than one patch,
+  split the output per concern).
 
 **Updating to a new upstream version:**
 
@@ -326,7 +336,7 @@ That's how CI or a session checks that `src/` hasn't been hand-edited.
 
 ### 6.3 `TerminalSessionController` (in `:app`, `session/`)
 
-Implements `TerminalSessionBase` for one SSH session.
+Extends the (patched, abstract) `TerminalSession` for one SSH session.
 
 ```
  remote ──bytes──► JSch ChannelShell.inputStream
@@ -757,6 +767,7 @@ Commands:
 | 2026-12-12 | Java 21 toolchain and bytecode target | 17 (made Gradle download a separate JDK; no benefit), 25 (newer, less tested in AGP/D8, no benefit). Termux targets Java 8, so its vendored code compiles under 21 |
 | 2026-12-12 | Bouncy Castle required for JSch Ed25519/X25519 on Android | Ed25519-free v1 (rejected: Ed25519 is the default key type and curve25519 the preferred key exchange) |
 | 2026-12-12 | Host keys: JSch `StrictHostKeyChecking=yes` + our `HostKeyVerifier` prompts inside `check()`; if only other key types are known for a host, treat it as CHANGED | `ask` mode (JSch would offer to replace changed keys via `promptYesNo`) |
+| 2026-12-12 | Termux patch keeps the `TerminalSession` name (now abstract) instead of adding `TerminalSessionBase` | Base class + TerminalView patch (more patches, more conflicts) |
 | 2026-12-12 | Vendored Termux kept as a pristine upstream copy + numbered patch series, regenerated by `scripts/update-terminal.sh` (§6.2.1) | git vendor branch, separately published fork |
 | 2026-12-12 | Keys wrapped by a Keystore AES-GCM key, not stored in Keystore directly | Keystore-resident signing keys (JSch can't use them without custom signer work) |
 
