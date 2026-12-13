@@ -3,12 +3,17 @@ package qbase.io.lightssh.ui.hosts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -122,7 +127,15 @@ internal fun HostListScreen(
         Box(contentModifier, contentAlignment = Alignment.Center) { Text(stringResource(R.string.error_loading_hosts)) }
       is HostListUiState.Loaded ->
         if (uiState.hosts.isEmpty() && sessions.isEmpty()) {
-          Box(contentModifier, contentAlignment = Alignment.Center) { Text(stringResource(R.string.no_hosts)) }
+          Column(
+            contentModifier.padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            Text(stringResource(R.string.no_hosts))
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onAddHost) { Text(stringResource(R.string.add_host)) }
+          }
         } else {
           LazyColumn(contentModifier) {
             if (sessions.isNotEmpty()) {
