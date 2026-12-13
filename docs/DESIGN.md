@@ -136,12 +136,11 @@ qbase.io.lightssh
 ├── data/                       Persistence
 │   ├── db/
 │   │   ├── LightSshDatabase.kt Room database
-│   │   ├── HostEntity.kt / HostDao.kt
-│   │   ├── KnownHostEntity.kt / KnownHostDao.kt
-│   │   └── KeyEntity.kt / KeyDao.kt
+│   │   ├── HostEntity.kt, KnownHostEntity.kt, KeyEntity.kt
+│   │   └── Daos.kt             HostDao, KnownHostDao, KeyDao
 │   ├── HostRepository.kt       interface + RoomHostRepository
 │   ├── KnownHostRepository.kt  interface + RoomKnownHostRepository
-│   ├── KeyRepository.kt        interface + RoomKeyRepository
+│   ├── KeyRepository.kt        interface + RoomKeyRepository (metadata only; no key material)
 │   └── SettingsRepository.kt   interface + DataStoreSettingsRepository
 │
 ├── security/
@@ -171,15 +170,18 @@ qbase.io.lightssh
     └── common/                 Shared composables, dialogs (HostKeyPromptDialog, PasswordPromptDialog)
 ```
 
-### 4.1 Current state of the scaffold vs. this layout
+### 4.1 Implementation progress
 
-The scaffold predates this document. Known gaps to close as work proceeds:
+Update this list as milestones land (one line per milestone).
 
-- `ui/main/MainScreen*` → becomes `ui/hosts/HostListScreen*`.
-- `data/HostRepository.kt` contains `InMemoryHostRepository` → replace with Room.
-- `model/HostProfile.kt` contains `AuthMethod` → move to its own file.
-- `ssh/JschSshClient.kt` is a stub that throws `NotImplementedError`.
-- No `LightSshApp`, `AppContainer`, `:terminal` module, Room or DataStore yet.
+- **M1 Foundations — done.** `LightSshApp`/`AppContainer`, models, Room v1 (hosts,
+  known_hosts, keys), DataStore settings, host list + host edit screens, Nav3 keys with
+  per-entry ViewModel stores. Icons are local vector drawables (no `material-icons` dependency).
+- M2 Keys — not started.
+- M3 SSH layer — not started (`ssh/JschSshClient.kt` is still a stub).
+- M4 Terminal (`:terminal`) — not started.
+- M5 Sessions + foreground service — not started (tapping a host does nothing yet).
+- M6 Settings screen, polish, release build — not started.
 
 ---
 
@@ -194,11 +196,11 @@ class AppContainer(context: Context) {
 
   val hostRepository: HostRepository by lazy { RoomHostRepository(database.hostDao()) }
   val knownHostRepository: KnownHostRepository by lazy { RoomKnownHostRepository(database.knownHostDao()) }
-  val keyRepository: KeyRepository by lazy { RoomKeyRepository(database.keyDao(), keyVault, appContext.filesDir) }
+  val keyRepository: KeyRepository by lazy { RoomKeyRepository(database.keyDao()) }   // metadata only
   val settingsRepository: SettingsRepository by lazy { DataStoreSettingsRepository(appContext) }
 
   val keyVault: KeyVault by lazy { AndroidKeystoreKeyVault() }
-  val keyManager: KeyManager by lazy { KeyManager(keyRepository, keyVault) }
+  val keyManager: KeyManager by lazy { KeyManager(keyRepository, keyVault, appContext.filesDir) } // owns key files
 
   val hostKeyPrompter = HostKeyPrompter()   // suspending bridge to UI, see §8.3
   val sshClient: SshClient by lazy { JschSshClient(knownHostRepository, hostKeyPrompter) }
@@ -636,9 +638,9 @@ keep-screen-on, `FLAG_SECURE`, extra-keys layout, scrollback lines (default 5,00
 | Compose BOM, Material 3, Activity, Lifecycle | UI | in scaffold |
 | Navigation 3 (`navigation3-runtime/ui`, `lifecycle-viewmodel-navigation3`) | Navigation | in scaffold |
 | kotlinx-serialization (plugin) | `@Serializable` NavKeys | in scaffold |
-| `com.github.mwiede:jsch` | SSH-2 protocol | in scaffold |
-| Room (+ KSP) | hosts, known_hosts, keys metadata | to add |
-| DataStore Preferences | settings | to add |
+| `com.github.mwiede:jsch` 2.28.9 | SSH-2 protocol | in scaffold |
+| Room 2.8.5 (+ KSP 2.3.15, `androidx.room` Gradle plugin for schema export) | hosts, known_hosts, keys metadata | added (M1) |
+| DataStore Preferences 1.3.0 | settings | added (M1) |
 | `androidx.biometric` | optional biometric key unlock | v1.x, only if implemented |
 | Bouncy Castle | only if the Ed25519 spike (§7.1) requires it | undecided |
 | Termux terminal-emulator / terminal-view | vendored into `:terminal`, not a Maven dep | to add |

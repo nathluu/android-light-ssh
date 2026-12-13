@@ -4,19 +4,18 @@ package qbase.io.lightssh.model
 data class HostProfile(
   val id: String,
   val label: String,
-  val host: String,
-  val port: Int = 22,
+  val hostname: String,
+  val port: Int = DEFAULT_PORT,
   val username: String,
   val auth: AuthMethod = AuthMethod.Password,
+  val sortOrder: Int = 0,
+  val createdAt: Long = 0,
+  val lastConnectedAt: Long? = null,
 ) {
   val displayAddress: String
-    get() = if (port == 22) "$username@$host" else "$username@$host:$port"
-}
+    get() = if (port == DEFAULT_PORT) "$username@$hostname" else "$username@$hostname:$port"
 
-sealed interface AuthMethod {
-  /** Password is prompted at connect time and never persisted. */
-  data object Password : AuthMethod
-
-  /** Private key stored in app-private storage (to be backed by Android Keystore). */
-  data class PublicKey(val keyAlias: String) : AuthMethod
+  companion object {
+    const val DEFAULT_PORT = 22
+  }
 }

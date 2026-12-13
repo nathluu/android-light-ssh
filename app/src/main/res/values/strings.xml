@@ -1,5 +1,33 @@
 <resources>
     <string name="app_name">Light SSH</string>
-    <string name="no_hosts">No saved hosts yet</string>
-    <string name="error_loading_hosts">Error loading hosts: %1$s</string>
+
+    <!-- Common -->
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+    <string name="edit">Edit</string>
+    <string name="back">Back</string>
+
+    <!-- Hosts -->
+    <string name="no_hosts">No saved hosts yet. Tap + to add one.</string>
+    <string name="error_loading_hosts">Couldn\'t load hosts.</string>
+    <string name="add_host">Add host</string>
+    <string name="edit_host">Edit host</string>
+    <string name="delete_host_title">Delete host?</string>
+    <string name="delete_host_message">\"%1$s\" will be removed from your saved hosts.</string>
+    <string name="field_label">Name</string>
+    <string name="field_label_hint">Defaults to the hostname</string>
+    <string name="field_hostname">Hostname or IP</string>
+    <string name="field_port">Port</string>
+    <string name="field_username">Username</string>
+    <string name="field_auth">Authentication</string>
+    <string name="auth_password">Password</string>
+    <string name="auth_key">Key</string>
+    <string name="field_key">Key</string>
+    <string name="choose_key">Choose a key</string>
+    <string name="no_keys_yet">No keys yet. Add one under Keys.</string>
+    <string name="error_required">Required</string>
+    <string name="error_invalid_port">1–65535</string>
+    <string name="error_invalid_hostname">Not a valid hostname or IP address</string>
+    <string name="error_key_required">Choose a key</string>
 </resources>
