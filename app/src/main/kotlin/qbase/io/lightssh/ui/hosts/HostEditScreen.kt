@@ -41,6 +41,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -55,7 +56,7 @@ fun HostEditScreen(hostId: String?, onDone: () -> Unit, modifier: Modifier = Mod
   val container = LocalContext.current.appContainer
   val viewModel: HostEditViewModel =
     viewModel(key = "host-edit:$hostId") {
-      HostEditViewModel(hostId, container.hostRepository, container.keyRepository, container.knownHostRepository)
+      HostEditViewModel(hostId, container.hostRepository, container.keyRepository, container.knownHostRepository, container.passwordStore)
     }
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val keys by viewModel.keys.collectAsStateWithLifecycle()
@@ -69,6 +70,7 @@ fun HostEditScreen(hostId: String?, onDone: () -> Unit, modifier: Modifier = Mod
     onSave = viewModel::save,
     onBack = onDone,
     onForgetHostKey = viewModel::forgetHostKey,
+    onClearSavedPassword = viewModel::clearSavedPassword,
     modifier = modifier,
   )
 }
@@ -83,6 +85,7 @@ internal fun HostEditScreen(
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
   onForgetHostKey: () -> Unit = {},
+  onClearSavedPassword: () -> Unit = {},
 ) {
   var confirmForget by remember { mutableStateOf(false) }
   Scaffold(
@@ -167,6 +170,25 @@ internal fun HostEditScreen(
           onSelect = { onFormChange(form.copy(keyId = it)) },
           error = uiState.errors[HostEditViewModel.FIELD_KEY],
         )
+      } else {
+        OutlinedTextField(
+          value = form.password,
+          onValueChange = { onFormChange(form.copy(password = it)) },
+          label = { Text(stringResource(R.string.field_password)) },
+          supportingText = {
+            Text(stringResource(if (uiState.hasSavedPassword) R.string.field_password_saved_hint else R.string.field_password_hint))
+          },
+          singleLine = true,
+          visualTransformation = PasswordVisualTransformation(),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+          modifier = Modifier.fillMaxWidth(),
+        )
+        if (uiState.hasSavedPassword) {
+          OutlinedButton(onClick = onClearSavedPassword, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.clear_saved_password))
+          }
+        }
+        if (uiState.passwordCleared) Text(stringResource(R.string.saved_password_cleared))
       }
       Button(onClick = onSave, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.save)) }
       if (uiState.hasSavedHostKey) {

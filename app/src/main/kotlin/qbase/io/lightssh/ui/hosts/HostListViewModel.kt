@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import qbase.io.lightssh.data.HostRepository
 import qbase.io.lightssh.model.HostProfile
+import qbase.io.lightssh.security.PasswordStore
 
 sealed interface HostListUiState {
   data object Loading : HostListUiState
@@ -19,7 +20,7 @@ sealed interface HostListUiState {
   data class Error(val throwable: Throwable) : HostListUiState
 }
 
-class HostListViewModel(private val hostRepository: HostRepository) : ViewModel() {
+class HostListViewModel(private val hostRepository: HostRepository, private val passwordStore: PasswordStore) : ViewModel() {
   val uiState: StateFlow<HostListUiState> =
     hostRepository.hosts
       .map<List<HostProfile>, HostListUiState> { HostListUiState.Loaded(it) }
@@ -27,6 +28,9 @@ class HostListViewModel(private val hostRepository: HostRepository) : ViewModel(
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HostListUiState.Loading)
 
   fun delete(id: String) {
-    viewModelScope.launch { hostRepository.delete(id) }
+    viewModelScope.launch {
+      hostRepository.delete(id)
+      passwordStore.delete(id)
+    }
   }
 }

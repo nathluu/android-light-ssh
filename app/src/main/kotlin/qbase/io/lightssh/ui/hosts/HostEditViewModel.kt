@@ -17,6 +17,7 @@ import qbase.io.lightssh.model.KnownHost
 import qbase.io.lightssh.model.AuthMethod
 import qbase.io.lightssh.model.HostProfile
 import qbase.io.lightssh.model.SshKey
+import qbase.io.lightssh.security.PasswordStore
 
 enum class FieldError { REQUIRED, INVALID_PORT, INVALID_HOSTNAME, KEY_REQUIRED }
 
@@ -27,7 +28,11 @@ data class HostForm(
   val username: String = "",
   val useKey: Boolean = false,
   val keyId: String? = null,
-)
+  /** New password to save; empty keeps the saved one (if any). Compose text fields need a String. */
+  val password: String = "",
+) {
+  override fun toString() = "HostForm(label=$label, hostname=$hostname, port=$port, username=$username, useKey=$useKey, keyId=$keyId)"
+}
 
 data class HostEditUiState(
   val isNew: Boolean,
@@ -38,6 +43,9 @@ data class HostEditUiState(
   /** A host key is saved for this host (shown only when editing). */
   val hasSavedHostKey: Boolean = false,
   val hostKeyForgotten: Boolean = false,
+  /** A password is saved for this host (DESIGN.md §8.2.1). */
+  val hasSavedPassword: Boolean = false,
+  val passwordCleared: Boolean = false,
 )
 
 class HostEditViewModel(
@@ -45,6 +53,7 @@ class HostEditViewModel(
   private val hostRepository: HostRepository,
   keyRepository: KeyRepository,
   private val knownHostRepository: KnownHostRepository,
+  private val passwordStore: PasswordStore,
 ) : ViewModel() {
   private val _uiState = MutableStateFlow(HostEditUiState(isNew = hostId == null, loading = hostId != null))
   val uiState: StateFlow<HostEditUiState> = _uiState.asStateFlow()
@@ -59,12 +68,14 @@ class HostEditViewModel(
         val host = hostRepository.get(hostId)
         original = host
         val hasKey = host != null && knownHostRepository.forPattern(KnownHost.patternFor(host.hostname, host.port)).isNotEmpty()
+        val hasPassword = host != null && passwordStore.has(host.id)
         _uiState.update {
           if (host == null) it.copy(loading = false, isNew = true)
           else
             it.copy(
               loading = false,
               hasSavedHostKey = hasKey,
+              hasSavedPassword = hasPassword,
               form =
                 HostForm(
                   label = host.label,
@@ -86,6 +97,14 @@ class HostEditViewModel(
     viewModelScope.launch {
       knownHostRepository.forget(KnownHost.patternFor(host.hostname, host.port))
       _uiState.update { it.copy(hasSavedHostKey = false, hostKeyForgotten = true) }
+    }
+  }
+
+  fun clearSavedPassword() {
+    val host = original ?: return
+    viewModelScope.launch {
+      passwordStore.delete(host.id)
+      _uiState.update { it.copy(hasSavedPassword = false, passwordCleared = true) }
     }
   }
 
@@ -113,7 +132,17 @@ class HostEditViewModel(
       )
     viewModelScope.launch {
       hostRepository.save(host)
-      _uiState.update { it.copy(saved = true) }
+      if (form.useKey) {
+        passwordStore.delete(host.id) // a key host has no use for a saved password
+      } else if (form.password.isNotEmpty()) {
+        val chars = form.password.toCharArray()
+        try {
+          passwordStore.save(host.id, chars)
+        } finally {
+          chars.fill('\u0000')
+        }
+      }
+      _uiState.update { it.copy(form = it.form.copy(password = ""), saved = true) }
     }
   }
 

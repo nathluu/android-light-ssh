@@ -13,6 +13,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -27,6 +29,8 @@ import qbase.io.lightssh.testing.FakeHostRepository
 import qbase.io.lightssh.testing.FakeKeyRepository
 import qbase.io.lightssh.testing.FakeKnownHostRepository
 import qbase.io.lightssh.testing.FakeSettingsRepository
+import qbase.io.lightssh.testing.testPasswordStore
+import qbase.io.lightssh.ssh.SshException
 
 /** Whole stack against the Docker sshd: SessionManager → JSch → controller → Termux emulator. LIGHTSSH_E2E=1 only. */
 class SessionE2ETest {
@@ -46,17 +50,18 @@ class SessionE2ETest {
     main.shutdownNow()
   }
 
-  @Test
-  fun typeCommandAndSeeOutputInEmulator(): Unit = runBlocking {
+  private val passwords = testPasswordStore()
+
+  private fun newManager(): SessionManager {
     val keyManager = KeyManager(FakeKeyRepository(), object : qbase.io.lightssh.security.KeyVault {
       override val alias = "x"
       override fun encrypt(plaintext: ByteArray) = plaintext
       override fun decrypt(blob: ByteArray) = blob
     }, Files.createTempDirectory("k").toFile())
-    val manager =
-      SessionManager(
+    return SessionManager(
         JschSshClient(FakeKnownHostRepository(), prompter),
         keyManager,
+        passwords,
         FakeHostRepository(),
         FakeSettingsRepository(),
         prompter,
@@ -67,6 +72,11 @@ class SessionE2ETest {
         scope,
         { main.execute(it) },
       )
+  }
+
+  @Test
+  fun typeCommandAndSeeOutputInEmulator(): Unit = runBlocking {
+    val manager = newManager()
     val host = HostProfile(id = "t", label = "docker", hostname = "127.0.0.1", port = 2222, username = "tester")
     val id = manager.open(host, "tester-pass".toCharArray())
     val controller = checkNotNull(manager.controller(id))
@@ -85,5 +95,26 @@ class SessionE2ETest {
 
     main.submit { controller.write("exit\r") }.get()
     withTimeout(10.seconds) { manager.sessions.first { it.single().state is SessionState.Disconnected } }
+  }
+
+  @Test
+  fun rememberedPassword_connectsWithoutTyping_andWrongOneIsForgotten(): Unit = runBlocking {
+    val manager = newManager()
+    val host = HostProfile(id = "t", label = "docker", hostname = "127.0.0.1", port = 2222, username = "tester")
+    suspend fun openAndWait(password: CharArray?, remember: Boolean): SessionState {
+      val id = manager.open(host, password, remember)
+      return withTimeout(15.seconds) {
+        manager.sessions.first { list -> list.single { it.id == id }.state != SessionState.Connecting }
+      }.single { it.id == id }.state.also { manager.close(id) }
+    }
+
+    assertEquals(SessionState.Connected, openAndWait("tester-pass".toCharArray(), remember = true))
+    assertTrue(passwords.has("t"))
+    assertEquals(SessionState.Connected, openAndWait(null, remember = false)) // saved password, nothing typed
+
+    passwords.save("t", "wrong-pass".toCharArray())
+    val failed = openAndWait(null, remember = false) as SessionState.Disconnected
+    assertTrue((failed.reason as SshException.AuthFailed).savedPasswordForgotten)
+    assertFalse(passwords.has("t"))
   }
 }

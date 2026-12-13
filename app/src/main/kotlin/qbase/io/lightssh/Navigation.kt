@@ -12,7 +12,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -21,7 +20,7 @@ import androidx.navigation3.ui.NavDisplay
 import kotlinx.coroutines.launch
 import qbase.io.lightssh.model.AuthMethod
 import qbase.io.lightssh.model.HostProfile
-import qbase.io.lightssh.ui.common.SecretDialog
+import qbase.io.lightssh.ui.common.PasswordDialog
 import qbase.io.lightssh.ui.hosts.HostEditScreen
 import qbase.io.lightssh.ui.hosts.HostListScreen
 import qbase.io.lightssh.ui.keys.KeyDetailScreen
@@ -39,14 +38,14 @@ fun MainNavigation() {
   var askedNotifications by rememberSaveable { mutableStateOf(false) }
   val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
-  // DESIGN.md §12 connect flow: (password) → SessionManager.open → Terminal(sessionId) right away.
-  val open = { host: HostProfile, password: CharArray? ->
+  // DESIGN.md §12 connect flow: (saved or typed password) → SessionManager.open → Terminal(sessionId) right away.
+  val open = { host: HostProfile, password: CharArray?, remember: Boolean ->
     if (!askedNotifications && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
       askedNotifications = true
       notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) // the service runs either way
     }
     scope.launch {
-      val id = container.sessionManager.open(host, password)
+      val id = container.sessionManager.open(host, password, remember)
       backStack.add(Terminal(id))
     }
     Unit
@@ -62,7 +61,10 @@ fun MainNavigation() {
           HostListScreen(
             onAddHost = { backStack.add(HostEdit(null)) },
             onEditHost = { id -> backStack.add(HostEdit(id)) },
-            onConnect = { host -> if (host.auth == AuthMethod.Password) passwordFor = host else open(host, null) },
+            onConnect = { host ->
+              if (host.auth != AuthMethod.Password) open(host, null, false)
+              else scope.launch { if (container.passwordStore.has(host.id)) open(host, null, false) else passwordFor = host }
+            },
             onOpenSession = { id -> backStack.add(Terminal(id)) },
             onOpenKeys = { backStack.add(KeyList) },
             onOpenSettings = { backStack.add(Settings) },
@@ -77,15 +79,9 @@ fun MainNavigation() {
   )
 
   passwordFor?.let { host ->
-    SecretDialog(
-      key = host.id,
-      title = stringResource(R.string.password_title),
-      message = stringResource(R.string.password_message, host.displayAddress),
-      label = stringResource(R.string.password_title),
-      onDone = { secret ->
-        passwordFor = null
-        if (secret != null) open(host, secret)
-      },
-    )
+    PasswordDialog(key = host.id, address = host.displayAddress, rememberInitial = false) { secret, remember ->
+      passwordFor = null
+      if (secret != null) open(host, secret, remember)
+    }
   }
 }

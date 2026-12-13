@@ -19,7 +19,7 @@ network access other than the SSH connections the user opens.
 | Area | Included in v1 |
 |---|---|
 | Interactive shell | PTY shell over SSH-2, multiple concurrent sessions, xterm-256color terminal |
-| Authentication | Password (prompted, never stored), public key (Ed25519, RSA, ECDSA) |
+| Authentication | Password (prompted, or saved per host, Keystore-encrypted, §8.2.1), public key (Ed25519, RSA, ECDSA) |
 | Host verification | Trust-on-first-use (TOFU) with a known-hosts store; hard block on key mismatch |
 | Saved hosts | Create / edit / delete / reorder host profiles |
 | Key management | Generate Ed25519 / RSA keys on device, import OpenSSH/PEM private keys, export/copy public key, delete; private keys encrypted at rest with an Android Keystore wrapping key |
@@ -32,7 +32,6 @@ Do not implement these unless the user asks. Keep the architecture open to them.
 
 - Port forwarding (local `-L`, remote `-R`, dynamic SOCKS `-D`)
 - SFTP / SCP file browser and transfer
-- Saved (persisted) passwords
 - SSH agent / agent forwarding
 - Jump hosts (`ProxyJump`), proxy commands
 - Mosh, telnet, serial, local shell
@@ -61,8 +60,10 @@ Do not implement these unless the user asks. Keep the architecture open to them.
 2. **Sessions outlive screens.** An SSH session is owned by the process-scoped
    `SessionManager`, never by a ViewModel or Composable. Screens *attach* to sessions.
 3. **Secrets are never plain at rest and never logged.** Passwords live only in
-   `CharArray`s for the duration of the connect call and are zeroed afterwards. Private
-   keys are only decrypted in memory, right before authentication.
+   `CharArray`s for the duration of the connect call and are zeroed afterwards; a password
+   the user chose to remember is stored only through `PasswordStore`, encrypted with the
+   Keystore wrapping key (§8.2.1). Private keys are only decrypted in memory, right before
+   authentication.
 4. **No blocking I/O on the main thread.** All JSch calls happen on `Dispatchers.IO`
    (or a dedicated per-session thread for the read loop).
 5. **Manual dependency injection.** A single `AppContainer` built in `LightSshApp.onCreate`
@@ -145,6 +146,7 @@ qbase.io.lightssh
 │
 ├── security/
 │   ├── KeyVault.kt             Encrypt/decrypt private key blobs with Keystore AES key
+│   ├── PasswordStore.kt        Saved SSH passwords per host, encrypted with KeyVault (§8.2.1)
 │   ├── KeyGenerator.kt         Generate Ed25519 / RSA key pairs
 │   ├── KeyImporter.kt          Parse OpenSSH / PEM / PKCS#8 private keys
 │   └── Fingerprints.kt         SHA-256 fingerprint formatting (OpenSSH style)
@@ -168,7 +170,7 @@ qbase.io.lightssh
     ├── terminal/               TerminalScreen, ExtraKeysRow, TerminalViewModel
     ├── keys/                   KeyListScreen, KeyDetailScreen, GenerateKeyDialog
     ├── settings/               SettingsScreen
-    └── common/                 Shared composables, dialogs (HostKeyPromptDialog, PasswordPromptDialog)
+    └── common/                 Shared composables, dialogs (PromptHost, SecretDialog, PasswordDialog)
 ```
 
 ### 4.1 Implementation progress
@@ -495,7 +497,8 @@ used for host keys (§8.3), as `PromptRequest.KeyboardInteractive`.
 
 | Threat | Mitigation |
 |---|---|
-| Device theft / other app reads files | Private keys encrypted with Keystore-wrapped AES key; app-private storage only; `allowBackup=false` |
+| Device theft / other app reads files | Private keys and saved passwords encrypted with Keystore-wrapped AES key; app-private storage only; `allowBackup=false` |
+| Someone with the unlocked phone | Accepted risk: a saved password connects with one tap, no biometric gate (user decision, §15). Saving is opt-in per host and can be cleared in HostEdit |
 | MITM on first or later connection | TOFU known-hosts; mismatch is a hard, scary block (no "connect anyway" button in v1, only "remove old key" from host details) |
 | Secrets in logs / crash reports | No logging of hostnames+usernames at INFO, never of passwords/keys; no third-party crash SDK |
 | Weak algorithms | Algorithm allow-list in §7.3 |
@@ -526,6 +529,27 @@ PRIVATE KEY-----`), PEM PKCS#1/PKCS#8, with or without passphrase. On import, if
 has a passphrase, ask whether to keep it (prompt per connect) or strip it (rely on Keystore
 wrapping only).
 
+### 8.2.1 Saved passwords (`security/PasswordStore`)
+
+Opt-in per host. The password is UTF-8 encoded straight from the `CharArray`, encrypted with
+the same `KeyVault` wrapping key as private keys (`lightssh_key_vault_v1`; no
+user-authentication requirement) and written to `filesDir/passwords/<hostId>.bin` in the
+same `[version][iv][ciphertext+tag]` format. Room holds nothing about it: the file
+existing means "saved". Every intermediate byte/char buffer is zeroed.
+
+- **Saving:** the connect dialog has a "Remember password" checkbox. `SessionManager`
+  saves the typed password **only after the server accepts it**, so typos are never
+  stored. HostEdit has a password field (empty keeps the current one) and "Clear saved
+  password". Switching a host to key auth, or deleting the host, deletes its password.
+- **Using:** `SessionManager.open/reconnect(host, password = null)` loads the saved one.
+  With nothing saved, the connect dialog is shown first; if none is available anyway the
+  connect fails with `AuthFailed` and the terminal screen asks.
+- **Rejected:** if the server rejects a *saved* password, it is deleted and the session
+  ends with `AuthFailed(savedPasswordForgotten = true)`; the terminal screen opens the
+  password dialog with "Remember" pre-ticked. A rejected *typed* password leaves a saved one alone.
+- A password that can no longer be decrypted (Keystore key gone) is deleted and treated
+  as not saved.
+
 ### 8.3 Host-key verification and UI prompts
 
 `HostKeyVerifier` implements JSch `HostKeyRepository`:
@@ -553,7 +577,7 @@ Because JSch calls `check` on a blocking thread, the adapter uses `runBlocking` 
 JSch connect thread (already off the main thread). It never runs on main. A prompt that
 gets no answer within 60 s is treated as a rejection. The `TerminalScreen` (or a global
 dialog host in `MainActivity`) collects `pending` and shows `HostKeyPromptDialog` /
-`PasswordPromptDialog`. If the app is in the background, the service notification shows
+`SecretDialog`. If the app is in the background, the service notification shows
 "Action required" and tapping it opens the prompt.
 
 Fingerprints are displayed exactly like OpenSSH: `SHA256:<base64 without padding>`.
@@ -579,7 +603,7 @@ sealed class SshException(message: String, cause: Throwable? = null) : Exception
   class NetworkUnavailable : SshException(...)
   class HostKeyRejected : SshException(...)
   class HostKeyChanged(val expectedFp: String, val actualFp: String) : SshException(...)
-  class AuthFailed(val methodsTried: List<String>) : SshException(...)
+  class AuthFailed(val savedPasswordForgotten: Boolean = false) : SshException(...)  // §8.2.1
   class KeyDecryptFailed(cause: Throwable) : SshException(...)   // bad passphrase / Keystore invalidated
   class ProtocolError(cause: Throwable) : SshException(...)
   class Disconnected(val reason: String?) : SshException(...)
@@ -602,8 +626,10 @@ sealed class SshException(message: String, cause: Throwable? = null) : Exception
 
 Process-scoped (lives in `AppContainer`). Responsibilities:
 
-- `suspend fun open(host: HostProfile, password: CharArray?): String` returns the id immediately;
-  the connection proceeds in `appScope`. For key hosts it decrypts the key itself and asks for the
+- `suspend fun open(host: HostProfile, password: CharArray?, remember: Boolean = false): String`
+  returns the id immediately; the connection proceeds in `appScope`. For password hosts a null
+  `password` means "use the saved one"; `remember` saves a typed one after a successful login
+  (§8.2.1). `reconnect(id, password, remember)` works the same way. For key hosts it decrypts the key itself and asks for the
   passphrase through `UserPrompter` when the key kept one.
 - `val sessions: StateFlow<List<SessionInfo>>` (id, hostLabel, state, title, startedAt)
 - `fun controller(id: SessionId): TerminalSessionController?`
@@ -726,13 +752,14 @@ Screens:
 | Screen | Contents |
 |---|---|
 | HostList (start) | Active sessions section (from `SessionManager.sessions`) + saved hosts; FAB "Add host"; tap host → connect flow; long-press → edit/delete |
-| HostEdit | label, hostname, port, username, auth method (password / pick key); validation inline |
+| HostEdit | label, hostname, port, username, auth method (password + optional saved password, "Clear saved password" / pick key); validation inline |
 | Terminal | `TerminalView` + `ExtraKeysRow`; top bar with session title, session switcher, disconnect/reconnect |
 | KeyList | keys with type + fingerprint; FAB "Generate" / "Import" |
 | KeyDetail | public key (copy/share), fingerprint, rename, delete (with "used by N hosts" warning) |
 | Settings | DataStore-backed preferences |
 
-Connect flow: tap host → if password auth, `PasswordPromptDialog` → `SessionManager.open`
+Connect flow: tap host → if password auth and no saved password, `PasswordDialog` (with
+"Remember password") → `SessionManager.open`
 → navigate to `Terminal(sessionId)` immediately, showing a "Connecting…" overlay → host-key
 prompt (if any) appears over the terminal → connected or an error banner with Retry.
 
@@ -797,6 +824,7 @@ Commands:
 | 2026-12-12 | Termux patch keeps the `TerminalSession` name (now abstract) instead of adding `TerminalSessionBase` | Base class + TerminalView patch (more patches, more conflicts) |
 | 2026-12-12 | Vendored Termux kept as a pristine upstream copy + numbered patch series, regenerated by `scripts/update-terminal.sh` (§6.2.1) | git vendor branch, separately published fork |
 | 2026-12-12 | Keys wrapped by a Keystore AES-GCM key, not stored in Keystore directly | Keystore-resident signing keys (JSch can't use them without custom signer work) |
+| 2026-12-13 | Saved passwords per host: Keystore-encrypted (`PasswordStore`, same wrapping key as private keys), no biometric gate; saved only after a successful login; a rejected saved password is deleted and asked again | Biometric/screen-lock gate per use (safer, but a prompt on every connect + `androidx.biometric`), keeping a rejected password |
 | 2026-12-13 | Terminal is always dark (Termux default palette, view background follows the emulator's default background); no color-scheme setting | Light terminal scheme as a setting (declined by the user), following the app's light/dark theme (server colors assume a dark background) |
 
 ---

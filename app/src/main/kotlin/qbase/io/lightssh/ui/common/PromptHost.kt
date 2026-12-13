@@ -2,6 +2,13 @@ package qbase.io.lightssh.ui.common
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -98,10 +105,38 @@ private fun KeyboardInteractiveDialog(id: Long, request: PromptRequest.KeyboardI
 
 /** A single hidden-text prompt. [onDone] gets null on cancel. */
 @Composable
-fun SecretDialog(key: Any, title: String, message: String, label: String, onDone: (CharArray?) -> Unit) {
+fun SecretDialog(key: Any, title: String, message: String, label: String, onDone: (CharArray?) -> Unit) =
+  SecretDialogContent(key, title, message, label, rememberInitial = null) { secret, _ -> onDone(secret) }
+
+/**
+ * SSH password prompt with a "Remember password" checkbox (DESIGN.md §8.2.1). [onDone] gets a null
+ * password on cancel; with remember = true the password is saved once the server accepts it.
+ */
+@Composable
+fun PasswordDialog(key: Any, address: String, rememberInitial: Boolean, onDone: (password: CharArray?, remember: Boolean) -> Unit) =
+  SecretDialogContent(
+    key = key,
+    title = stringResource(R.string.password_title),
+    message = stringResource(R.string.password_message, address),
+    label = stringResource(R.string.password_title),
+    rememberInitial = rememberInitial,
+    onDone = onDone,
+  )
+
+/** [rememberInitial] null hides the "Remember password" checkbox. */
+@Composable
+private fun SecretDialogContent(
+  key: Any,
+  title: String,
+  message: String,
+  label: String,
+  rememberInitial: Boolean?,
+  onDone: (CharArray?, Boolean) -> Unit,
+) {
   var value by remember(key) { mutableStateOf("") }
+  var rememberIt by remember(key) { mutableStateOf(rememberInitial == true) }
   AlertDialog(
-    onDismissRequest = { onDone(null) },
+    onDismissRequest = { onDone(null, false) },
     title = { Text(title) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -114,9 +149,18 @@ fun SecretDialog(key: Any, title: String, message: String, label: String, onDone
           visualTransformation = PasswordVisualTransformation(),
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         )
+        if (rememberInitial != null) {
+          Row(
+            Modifier.fillMaxWidth().toggleable(value = rememberIt, role = Role.Checkbox, onValueChange = { rememberIt = it }),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Checkbox(checked = rememberIt, onCheckedChange = null)
+            Text(stringResource(R.string.remember_password), Modifier.padding(start = 8.dp))
+          }
+        }
       }
     },
-    confirmButton = { TextButton(onClick = { onDone(value.toCharArray()) }) { Text(stringResource(R.string.ok)) } },
-    dismissButton = { TextButton(onClick = { onDone(null) }) { Text(stringResource(R.string.cancel)) } },
+    confirmButton = { TextButton(onClick = { onDone(value.toCharArray(), rememberIt) }) { Text(stringResource(R.string.ok)) } },
+    dismissButton = { TextButton(onClick = { onDone(null, false) }) { Text(stringResource(R.string.cancel)) } },
   )
 }

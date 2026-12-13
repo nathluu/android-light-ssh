@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,7 +41,8 @@ import qbase.io.lightssh.appContainer
 import qbase.io.lightssh.data.Settings
 import qbase.io.lightssh.model.AuthMethod
 import qbase.io.lightssh.model.SessionState
-import qbase.io.lightssh.ui.common.SecretDialog
+import qbase.io.lightssh.ui.common.PasswordDialog
+import qbase.io.lightssh.ssh.SshException
 import qbase.io.lightssh.ui.common.sshErrorText
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -54,6 +56,12 @@ fun TerminalScreen(sessionId: String, onBack: () -> Unit, modifier: Modifier = M
   val info = sessions.firstOrNull { it.id == sessionId }
   val controller = remember(sessionId, info != null) { manager.controller(sessionId) }
   var askPassword by remember { mutableStateOf(false) }
+  val sessionState = info?.state
+  // §8.2.1: a rejected (or missing) password asks again; Remember stays ticked if a saved one was rejected.
+  val savedPasswordRejected = ((sessionState as? SessionState.Disconnected)?.reason as? SshException.AuthFailed)?.savedPasswordForgotten == true
+  LaunchedEffect(sessionState) {
+    if (info?.host?.auth == AuthMethod.Password && (sessionState as? SessionState.Disconnected)?.reason is SshException.AuthFailed) askPassword = true
+  }
 
   val view = LocalView.current
   androidx.compose.runtime.DisposableEffect(settings.keepScreenOn) {
@@ -61,8 +69,12 @@ fun TerminalScreen(sessionId: String, onBack: () -> Unit, modifier: Modifier = M
     onDispose { view.keepScreenOn = false }
   }
 
-  val reconnect = {
-    if (info?.host?.auth == AuthMethod.Password) askPassword = true else manager.reconnect(sessionId, null)
+  val reconnect: () -> Unit = {
+    if (info?.host?.auth == AuthMethod.Password) {
+      scope.launch { if (container.passwordStore.has(info.host.id)) manager.reconnect(sessionId, null) else askPassword = true }
+    } else {
+      manager.reconnect(sessionId, null)
+    }
   }
 
   Scaffold(
@@ -128,15 +140,9 @@ fun TerminalScreen(sessionId: String, onBack: () -> Unit, modifier: Modifier = M
   }
 
   if (askPassword && info != null) {
-    SecretDialog(
-      key = "reconnect-$sessionId",
-      title = stringResource(R.string.password_title),
-      message = stringResource(R.string.password_message, info.host.displayAddress),
-      label = stringResource(R.string.password_title),
-      onDone = { secret ->
-        askPassword = false
-        if (secret != null) manager.reconnect(sessionId, secret)
-      },
-    )
+    PasswordDialog(key = "reconnect-$sessionId", address = info.host.displayAddress, rememberInitial = savedPasswordRejected) { secret, remember ->
+      askPassword = false
+      if (secret != null) manager.reconnect(sessionId, secret, remember)
+    }
   }
 }

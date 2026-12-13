@@ -20,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,6 +41,7 @@ import qbase.io.lightssh.ssh.UserPrompter
 import qbase.io.lightssh.testing.FakeHostRepository
 import qbase.io.lightssh.testing.FakeKeyRepository
 import qbase.io.lightssh.testing.FakeSettingsRepository
+import qbase.io.lightssh.testing.testPasswordStore
 
 private class StubSession : SshSession {
   val remote = PipedOutputStream()
@@ -102,8 +104,9 @@ class SessionManagerTest {
   private val prompter = UserPrompter(timeout = 2.seconds)
   private val keyDir: File = Files.createTempDirectory("keys").toFile()
   private val keyManager = KeyManager(FakeKeyRepository(), XorVault(), keyDir, io = Dispatchers.Unconfined)
+  private val passwords = testPasswordStore()
   private val manager =
-    SessionManager(client, keyManager, hosts, FakeSettingsRepository(), prompter, keeper, scope, { main.execute(it) }, clock = { 99L })
+    SessionManager(client, keyManager, passwords, hosts, FakeSettingsRepository(), prompter, keeper, scope, { main.execute(it) }, clock = { 99L })
   private val host = HostProfile(id = "h", label = "Box", hostname = "box", username = "me")
 
   @After
@@ -206,5 +209,70 @@ class SessionManagerTest {
     assertEquals(PromptRequest.KeyPassphrase("laptop"), asked.await())
     assertEquals("secret", passphrase)
     assertEquals(KeyType.ED25519, key.type)
+  }
+
+  @Test
+  fun remember_savesPasswordOnlyAfterSuccess() = runBlocking {
+    client.outcomes += { throw SshException.AuthFailed() }
+    client.outcomes += { StubSession() }
+    val failed = manager.open(host, "typo".toCharArray(), remember = true)
+    awaitState(failed) { it is SessionState.Disconnected }
+    assertFalse(passwords.has("h"))
+    val password = "pw".toCharArray()
+    val ok = manager.open(host, password, remember = true)
+    awaitState(ok) { it == SessionState.Connected }
+    assertEquals("pw", passwords.load("h")?.let(::String))
+    assertTrue(password.all { it == '\u0000' })
+  }
+
+  @Test
+  fun withoutRemember_nothingIsSaved() = runBlocking {
+    client.outcomes += { StubSession() }
+    val id = manager.open(host, "pw".toCharArray())
+    awaitState(id) { it == SessionState.Connected }
+    assertFalse(passwords.has("h"))
+  }
+
+  @Test
+  fun nullPassword_usesSavedOne_alsoOnReconnect() = runBlocking {
+    passwords.save("h", "saved-pw".toCharArray())
+    val first = StubSession()
+    client.outcomes += { first }
+    client.outcomes += { StubSession() }
+    val id = manager.open(host, null)
+    awaitState(id) { it == SessionState.Connected }
+    first.stateFlow.value = SessionState.Disconnected(null)
+    awaitState(id) { it is SessionState.Disconnected }
+    manager.reconnect(id, null)
+    awaitState(id) { it == SessionState.Connected }
+    assertEquals(listOf("saved-pw", "saved-pw"), client.passwordsSeen)
+  }
+
+  @Test
+  fun rejectedSavedPassword_isForgotten() = runBlocking {
+    passwords.save("h", "old-pw".toCharArray())
+    client.outcomes += { throw SshException.AuthFailed() }
+    val id = manager.open(host, null)
+    val state = awaitState(id) { it is SessionState.Disconnected } as SessionState.Disconnected
+    assertTrue((state.reason as SshException.AuthFailed).savedPasswordForgotten)
+    assertFalse(passwords.has("h"))
+  }
+
+  @Test
+  fun rejectedTypedPassword_keepsSavedOne() = runBlocking {
+    passwords.save("h", "saved-pw".toCharArray())
+    client.outcomes += { throw SshException.AuthFailed() }
+    val id = manager.open(host, "typo".toCharArray())
+    val state = awaitState(id) { it is SessionState.Disconnected } as SessionState.Disconnected
+    assertFalse((state.reason as SshException.AuthFailed).savedPasswordForgotten)
+    assertTrue(passwords.has("h"))
+  }
+
+  @Test
+  fun noPasswordAtAll_failsAsAuthFailed_withoutConnecting() = runBlocking {
+    val id = manager.open(host, null)
+    val state = awaitState(id) { it is SessionState.Disconnected } as SessionState.Disconnected
+    assertTrue(state.reason is SshException.AuthFailed)
+    assertTrue(client.requests.isEmpty())
   }
 }

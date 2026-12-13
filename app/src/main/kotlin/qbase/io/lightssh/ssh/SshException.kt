@@ -15,7 +15,8 @@ sealed class SshException(message: String, cause: Throwable? = null) : Exception
   class HostKeyChanged(val expectedFingerprints: List<String>, val actualFingerprint: String, val keyType: String) :
     SshException("Host key changed")
 
-  class AuthFailed : SshException("Authentication failed")
+  /** [savedPasswordForgotten]: the server rejected a saved password, which has been deleted. */
+  class AuthFailed(val savedPasswordForgotten: Boolean = false) : SshException("Authentication failed")
 
   class AuthCancelled : SshException("Authentication cancelled")
 

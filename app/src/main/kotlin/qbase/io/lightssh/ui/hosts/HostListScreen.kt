@@ -60,7 +60,7 @@ fun HostListScreen(
   modifier: Modifier = Modifier,
 ) {
   val container = LocalContext.current.appContainer
-  val viewModel: HostListViewModel = viewModel { HostListViewModel(container.hostRepository) }
+  val viewModel: HostListViewModel = viewModel { HostListViewModel(container.hostRepository, container.passwordStore) }
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val sessions by container.sessionManager.sessions.collectAsStateWithLifecycle()
   HostListScreen(

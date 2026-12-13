@@ -40,7 +40,8 @@ still pass. After moving or renaming files, also check the file count.
 
 - Follow the conventions in DESIGN.md §14 (stateful + stateless screen overloads, no `!!`,
   no `GlobalScope`, strings in resources, 2-space indent).
-- Never log or persist passwords; zero `CharArray`/`ByteArray` secrets after use.
+- Never log passwords; persist them only through `PasswordStore` (Keystore-encrypted, DESIGN.md §8.2.1);
+  zero `CharArray`/`ByteArray` secrets after use.
 - Never hand-edit vendored Termux code in `terminal/src/`: change it only through
   `terminal/patches/` + `scripts/update-terminal.sh`, as DESIGN.md §6.2.1 describes.
 - Never disable host-key checking (`StrictHostKeyChecking=no` is forbidden).

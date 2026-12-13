@@ -17,7 +17,8 @@ fun sshErrorText(error: SshException?): String =
     is SshException.HostKeyRejected -> stringResource(R.string.error_host_key_rejected)
     is SshException.HostKeyChanged ->
       stringResource(R.string.error_host_key_changed, error.expectedFingerprints.joinToString("\n"), "${error.keyType} ${error.actualFingerprint}")
-    is SshException.AuthFailed -> stringResource(R.string.error_auth_failed)
+    is SshException.AuthFailed ->
+      stringResource(if (error.savedPasswordForgotten) R.string.error_saved_password_rejected else R.string.error_auth_failed)
     is SshException.AuthCancelled -> stringResource(R.string.error_auth_cancelled)
     is SshException.KeyDecryptFailed -> stringResource(R.string.error_key_decrypt)
     is SshException.ProtocolError -> stringResource(R.string.error_protocol)

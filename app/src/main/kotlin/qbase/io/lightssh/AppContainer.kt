@@ -21,6 +21,7 @@ import qbase.io.lightssh.session.ServiceForegroundKeeper
 import qbase.io.lightssh.session.SessionManager
 import qbase.io.lightssh.security.KeyManager
 import qbase.io.lightssh.security.KeyVault
+import qbase.io.lightssh.security.PasswordStore
 import qbase.io.lightssh.ssh.JschSshClient
 import qbase.io.lightssh.ssh.SshClient
 import qbase.io.lightssh.ssh.UserPrompter
@@ -39,6 +40,7 @@ class AppContainer(context: Context) {
 
   val keyVault: KeyVault by lazy { AndroidKeystoreKeyVault() }
   val keyManager: KeyManager by lazy { KeyManager(keyRepository, keyVault, appContext.filesDir) }
+  val passwordStore: PasswordStore by lazy { PasswordStore(keyVault, appContext.filesDir) }
 
   val userPrompter = UserPrompter()
   val sshClient: SshClient by lazy { JschSshClient(knownHostRepository, userPrompter) }
@@ -49,6 +51,7 @@ class AppContainer(context: Context) {
     SessionManager(
       sshClient = sshClient,
       keyManager = keyManager,
+      passwordStore = passwordStore,
       hostRepository = hostRepository,
       settingsRepository = settingsRepository,
       prompter = userPrompter,

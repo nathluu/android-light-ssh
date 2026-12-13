@@ -86,6 +86,12 @@
     <string name="session_not_found">This session has ended.</string>
     <string name="password_title">Password</string>
     <string name="password_message">Password for %1$s</string>
+    <string name="remember_password">Remember password</string>
+    <string name="field_password">Password</string>
+    <string name="field_password_hint">Optional. Leave empty to be asked when connecting.</string>
+    <string name="field_password_saved_hint">A password is saved. Type a new one to replace it.</string>
+    <string name="clear_saved_password">Clear saved password</string>
+    <string name="saved_password_cleared">Saved password cleared.</string>
     <string name="key_passphrase_title">Key passphrase</string>
     <string name="key_passphrase_message">Passphrase for key \"%1$s\"</string>
     <string name="unknown_host_title">Unknown host</string>
@@ -106,6 +112,7 @@
     <string name="error_host_key_rejected">Host key not trusted; not connected.</string>
     <string name="error_host_key_changed">WARNING: the server\'s host key has CHANGED. Someone could be intercepting the connection, or the server was reinstalled. Not connected.\n\nSaved:\n%1$s\n\nPresented:\n%2$s\n\nIf the change is expected, remove the saved key in the host\'s settings.</string>
     <string name="error_auth_failed">Authentication failed. Check the username, password or key.</string>
+    <string name="error_saved_password_rejected">The server rejected the saved password, so it has been forgotten. Enter the password again.</string>
     <string name="error_auth_cancelled">Authentication cancelled.</string>
     <string name="error_key_decrypt">Couldn\'t unlock the private key. It may need to be imported again.</string>
     <string name="error_protocol">The connection failed (SSH protocol error).</string>

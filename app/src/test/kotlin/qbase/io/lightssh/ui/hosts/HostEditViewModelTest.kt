@@ -12,6 +12,7 @@ import qbase.io.lightssh.testing.FakeHostRepository
 import qbase.io.lightssh.testing.FakeKeyRepository
 import qbase.io.lightssh.testing.FakeKnownHostRepository
 import qbase.io.lightssh.testing.MainDispatcherRule
+import qbase.io.lightssh.testing.testPasswordStore
 
 class HostEditViewModelTest {
   @get:Rule val mainRule = MainDispatcherRule()
@@ -39,7 +40,7 @@ class HostEditViewModelTest {
   @Test
   fun save_newHost_trimsAndDefaultsLabel() = runTest {
     val repo = FakeHostRepository()
-    val vm = HostEditViewModel(null, repo, FakeKeyRepository(), FakeKnownHostRepository())
+    val vm = HostEditViewModel(null, repo, FakeKeyRepository(), FakeKnownHostRepository(), testPasswordStore())
     vm.onFormChange(HostForm(hostname = " example.com ", port = "22", username = " me "))
     vm.save()
     val saved = repo.state.value.single()
@@ -53,7 +54,7 @@ class HostEditViewModelTest {
   @Test
   fun save_invalidForm_doesNotSave() = runTest {
     val repo = FakeHostRepository()
-    val vm = HostEditViewModel(null, repo, FakeKeyRepository(), FakeKnownHostRepository())
+    val vm = HostEditViewModel(null, repo, FakeKeyRepository(), FakeKnownHostRepository(), testPasswordStore())
     vm.save()
     assertTrue(repo.state.value.isEmpty())
     assertFalse(vm.uiState.value.saved)
@@ -64,7 +65,7 @@ class HostEditViewModelTest {
   fun editExisting_loadsAndKeepsId() = runTest {
     val host = HostProfile(id = "h1", label = "Box", hostname = "box", port = 2200, username = "u", auth = AuthMethod.PublicKey("k1"))
     val repo = FakeHostRepository(listOf(host))
-    val vm = HostEditViewModel("h1", repo, FakeKeyRepository(), FakeKnownHostRepository())
+    val vm = HostEditViewModel("h1", repo, FakeKeyRepository(), FakeKnownHostRepository(), testPasswordStore())
     val form = vm.uiState.value.form
     assertEquals("2200", form.port)
     assertTrue(form.useKey)
@@ -78,10 +79,55 @@ class HostEditViewModelTest {
   fun forgetHostKey_removesSavedKeyForHostPattern() = runTest {
     val host = HostProfile(id = "h1", label = "Box", hostname = "Box", port = 2200, username = "u")
     val known = FakeKnownHostRepository(listOf(qbase.io.lightssh.model.KnownHost("[box]:2200", "ssh-ed25519", byteArrayOf(1), "SHA256:x", 1)))
-    val vm = HostEditViewModel("h1", FakeHostRepository(listOf(host)), FakeKeyRepository(), known)
+    val vm = HostEditViewModel("h1", FakeHostRepository(listOf(host)), FakeKeyRepository(), known, testPasswordStore())
     assertTrue(vm.uiState.value.hasSavedHostKey)
     vm.forgetHostKey()
     assertTrue(known.state.value.isEmpty())
     assertFalse(vm.uiState.value.hasSavedHostKey)
+  }
+
+  @Test
+  fun save_withPassword_storesIt_andEmptyKeepsIt() = runTest {
+    val repo = FakeHostRepository()
+    val passwords = testPasswordStore()
+    val vm = HostEditViewModel(null, repo, FakeKeyRepository(), FakeKnownHostRepository(), passwords)
+    vm.onFormChange(HostForm(hostname = "box", username = "me", password = "s3cret"))
+    vm.save()
+    val id = repo.state.value.single().id
+    assertEquals("s3cret", passwords.load(id)?.let(::String))
+    assertEquals("", vm.uiState.value.form.password)
+
+    val again = HostEditViewModel(id, repo, FakeKeyRepository(), FakeKnownHostRepository(), passwords)
+    assertTrue(again.uiState.value.hasSavedPassword)
+    again.save() // empty field keeps the saved password
+    assertEquals("s3cret", passwords.load(id)?.let(::String))
+  }
+
+  @Test
+  fun clearSavedPassword_deletesIt() = runTest {
+    val host = HostProfile(id = "h1", label = "Box", hostname = "box", username = "u")
+    val passwords = testPasswordStore()
+    passwords.save("h1", "pw".toCharArray())
+    val vm = HostEditViewModel("h1", FakeHostRepository(listOf(host)), FakeKeyRepository(), FakeKnownHostRepository(), passwords)
+    vm.clearSavedPassword()
+    assertFalse(passwords.has("h1"))
+    assertFalse(vm.uiState.value.hasSavedPassword)
+    assertTrue(vm.uiState.value.passwordCleared)
+  }
+
+  @Test
+  fun switchingToKeyAuth_deletesSavedPassword() = runTest {
+    val host = HostProfile(id = "h1", label = "Box", hostname = "box", username = "u")
+    val passwords = testPasswordStore()
+    passwords.save("h1", "pw".toCharArray())
+    val vm = HostEditViewModel("h1", FakeHostRepository(listOf(host)), FakeKeyRepository(), FakeKnownHostRepository(), passwords)
+    vm.onFormChange(vm.uiState.value.form.copy(useKey = true, keyId = "k1"))
+    vm.save()
+    assertFalse(passwords.has("h1"))
+  }
+
+  @Test
+  fun formToString_hidesPassword() {
+    assertFalse(HostForm(password = "s3cret").toString().contains("s3cret"))
   }
 }
