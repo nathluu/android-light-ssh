@@ -202,7 +202,14 @@ Run `./gradlew :app:connectedDebugAndroidTest` on a physical device before relea
   with password prompt and one-time notification permission request, active sessions on the host
   list, and "Forget saved host key" in host settings. `SessionE2ETest` drives the whole stack
   against Docker.
-- M6 Settings screen, polish, release build — not started.
+- **M6 Settings + release — done.** Settings screen (font size, scrollback, keep screen on,
+  `FLAG_SECURE`), Settings/Keys actions on the host list, R8 + resource shrinking on for release
+  (~3.7 MB APK). Checked: JSch's by-name classes are kept, and Bouncy Castle and Termux use no
+  reflection, so renaming them is safe.
+
+**Untested until a physical device run:** Keystore vault and `JschAndroidCryptoTest` (Bouncy Castle
+on ART), the terminal view (IME, insets, selection, pinch zoom), the foreground service and
+notification, `FLAG_SECURE`, the release APK at runtime, and the Room/Compose instrumented tests.
 
 ---
 
@@ -548,7 +555,8 @@ Fingerprints are displayed exactly like OpenSSH: `SHA256:<base64 without padding
 - No `android:usesCleartextTraffic` concerns (SSH is not HTTP), but keep the default
   network security config.
 - Release builds: R8 on (`isMinifyEnabled = true`, `isShrinkResources = true`), with the JSch
-  keep rules in `app/proguard-rules.pro`.
+  keep rules in `app/proguard-rules.pro`. Bouncy Castle and Termux are renamed freely (neither
+  uses reflection; re-check when upgrading them).
 
 ---
 

@@ -26,6 +26,7 @@ import qbase.io.lightssh.ui.hosts.HostEditScreen
 import qbase.io.lightssh.ui.hosts.HostListScreen
 import qbase.io.lightssh.ui.keys.KeyDetailScreen
 import qbase.io.lightssh.ui.keys.KeyListScreen
+import qbase.io.lightssh.ui.settings.SettingsScreen
 import qbase.io.lightssh.ui.terminal.TerminalScreen
 
 @Composable
@@ -64,12 +65,14 @@ fun MainNavigation() {
             onConnect = { host -> if (host.auth == AuthMethod.Password) passwordFor = host else open(host, null) },
             onOpenSession = { id -> backStack.add(Terminal(id)) },
             onOpenKeys = { backStack.add(KeyList) },
+            onOpenSettings = { backStack.add(Settings) },
           )
         }
         entry<HostEdit> { key -> HostEditScreen(hostId = key.hostId, onDone = { backStack.removeLastOrNull() }) }
         entry<Terminal> { key -> TerminalScreen(sessionId = key.sessionId, onBack = { backStack.removeLastOrNull() }) }
         entry<KeyList> { KeyListScreen(onOpenKey = { id -> backStack.add(KeyDetail(id)) }, onBack = { backStack.removeLastOrNull() }) }
         entry<KeyDetail> { key -> KeyDetailScreen(keyId = key.keyId, onDone = { backStack.removeLastOrNull() }) }
+        entry<Settings> { SettingsScreen(onBack = { backStack.removeLastOrNull() }) }
       },
   )
 

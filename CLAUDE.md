@@ -28,6 +28,9 @@ forwarding, SFTP or the other items in DESIGN.md §1.2 unless the user asks.
 ./gradlew :app:testDebugUnitTest          # JVM unit tests
 ./gradlew :app:connectedDebugAndroidTest  # instrumented tests (needs device/emulator)
 ./gradlew :app:assembleRelease            # checks R8/ProGuard rules
+./gradlew :terminal:testDebugUnitTest      # upstream Termux emulator tests
+tools/test-sshd/run.sh && LIGHTSSH_E2E=1 ./gradlew :app:testDebugUnitTest   # E2E vs Docker sshd
+scripts/update-terminal.sh check           # proves terminal/src has no hand edits
 ```
 
 A successful build is not proof that the code is there: if sources go missing, the build can

@@ -111,4 +111,13 @@
     <string name="error_key_decrypt">Couldn\'t unlock the private key. It may need to be imported again.</string>
     <string name="error_protocol">The connection failed (SSH protocol error).</string>
     <string name="error_connection_lost">Connection lost.</string>
+
+    <!-- Settings -->
+    <string name="settings">Settings</string>
+    <string name="setting_font_size">Font size: %1$d sp</string>
+    <string name="setting_scrollback">Scrollback: %1$d lines</string>
+    <string name="setting_scrollback_hint">Applies to new sessions.</string>
+    <string name="setting_keep_screen_on">Keep screen on in terminal</string>
+    <string name="setting_secure_screen">Hide from screenshots and recents</string>
+    <string name="setting_secure_screen_hint">Blocks screenshots, screen recording and the app preview in recent apps.</string>
 </resources>

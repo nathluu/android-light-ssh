@@ -51,6 +51,7 @@ fun HostListScreen(
   onConnect: (HostProfile) -> Unit,
   onOpenSession: (String) -> Unit,
   onOpenKeys: () -> Unit,
+  onOpenSettings: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val container = LocalContext.current.appContainer
@@ -66,6 +67,7 @@ fun HostListScreen(
     onOpenKeys = onOpenKeys,
     sessions = sessions,
     onOpenSession = onOpenSession,
+    onOpenSettings = onOpenSettings,
     modifier = modifier,
   )
 }
@@ -82,6 +84,7 @@ internal fun HostListScreen(
   modifier: Modifier = Modifier,
   sessions: List<SessionInfo> = emptyList(),
   onOpenSession: (String) -> Unit = {},
+  onOpenSettings: () -> Unit = {},
 ) {
   var pendingDelete by remember { mutableStateOf<HostProfile?>(null) }
 
@@ -93,6 +96,9 @@ internal fun HostListScreen(
         actions = {
           IconButton(onClick = onOpenKeys) {
             Icon(painterResource(R.drawable.ic_key), contentDescription = stringResource(R.string.keys))
+          }
+          IconButton(onClick = onOpenSettings) {
+            Icon(painterResource(R.drawable.ic_settings), contentDescription = stringResource(R.string.settings))
           }
         },
         colors =
