@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Light SSH</string>
+    <string name="no_hosts">No saved hosts yet</string>
+    <string name="error_loading_hosts">Error loading hosts: %1$s</string>
+</resources>

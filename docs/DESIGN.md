@@ -1,0 +1,748 @@
+# Light SSH — System Design
+
+Status: **living document**. This is the source of truth for architecture decisions.
+If code and this document disagree, either fix the code or update this document in
+the same change; never leave them silently divergent.
+
+Last revised: 2026-12-12
+
+---
+
+## 1. Purpose and scope
+
+Light SSH is a lightweight, single-purpose SSH client for Android. "Lightweight" is a
+design constraint, not a slogan: small APK, few dependencies, no analytics, no
+network access other than the SSH connections the user opens.
+
+### 1.1 v1 scope (build this)
+
+| Area | Included in v1 |
+|---|---|
+| Interactive shell | PTY shell over SSH-2, multiple concurrent sessions, xterm-256color terminal |
+| Authentication | Password (prompted, never stored), public key (Ed25519, RSA, ECDSA) |
+| Host verification | Trust-on-first-use (TOFU) with a known-hosts store; hard block on key mismatch |
+| Saved hosts | Create / edit / delete / reorder host profiles |
+| Key management | Generate Ed25519 / RSA keys on device, import OpenSSH/PEM private keys, export/copy public key, delete; private keys encrypted at rest with an Android Keystore wrapping key |
+| Background | Sessions survive the app being backgrounded, via a foreground service |
+| Terminal UX | Extra-keys row (Esc, Ctrl, Alt, Tab, arrows, etc.), copy/paste, font size, resize handling |
+
+### 1.2 Explicitly out of scope for v1 (future work)
+
+Do not implement these unless the user asks. Keep the architecture open to them.
+
+- Port forwarding (local `-L`, remote `-R`, dynamic SOCKS `-D`)
+- SFTP / SCP file browser and transfer
+- Saved (persisted) passwords
+- SSH agent / agent forwarding
+- Jump hosts (`ProxyJump`), proxy commands
+- Mosh, telnet, serial, local shell
+- Import of `~/.ssh/config` files
+- Cloud sync / backup of hosts or keys
+- Hardware-backed SSH signing (FIDO2 `sk-ssh-ed25519`, Keystore-resident signing keys)
+- Tablets / foldables-specific layouts beyond what Compose gives for free
+
+### 1.3 Platform targets
+
+| Setting | Value | Consequence |
+|---|---|---|
+| `compileSdk` / `targetSdk` | 37 (Android 17) | Must comply with Android 17 behavior changes |
+| `minSdk` | 36 (Android 16) | **No `Build.VERSION.SDK_INT` checks are needed for APIs ≤ 36.** Use modern APIs directly |
+| Language | Kotlin only (no Java sources, except vendored code — see §6) | |
+| JDK / bytecode target | 21 (`jvmToolchain(21)`, source/target `VERSION_21`) | Gradle uses the local JDK 21; no extra toolchain download |
+| UI | Jetpack Compose + Material 3; Termux `TerminalView` embedded via `AndroidView` | |
+| Package / namespace | `qbase.io.lightssh` | |
+
+---
+
+## 2. Architectural principles
+
+1. **Layered, unidirectional data flow.** UI → ViewModel → domain/services → data. State
+   flows up as `StateFlow`; events flow down as function calls. No layer reaches upward.
+2. **Sessions outlive screens.** An SSH session is owned by the process-scoped
+   `SessionManager`, never by a ViewModel or Composable. Screens *attach* to sessions.
+3. **Secrets are never plain at rest and never logged.** Passwords live only in
+   `CharArray`s for the duration of the connect call and are zeroed afterwards. Private
+   keys are only decrypted in memory, right before authentication.
+4. **No blocking I/O on the main thread.** All JSch calls happen on `Dispatchers.IO`
+   (or a dedicated per-session thread for the read loop).
+5. **Manual dependency injection.** A single `AppContainer` built in `LightSshApp.onCreate`
+   owns singletons. No Hilt/Dagger/Koin.
+6. **Interfaces at the seams.** `SshClient`, repositories and `KeyVault` are interfaces so
+   they can be faked in JVM unit tests. JSch, Room and Keystore types must not leak past
+   their implementation classes.
+7. **Minimal dependencies.** Adding a library requires a reason recorded in §11.
+
+---
+
+## 3. High-level architecture
+
+```
+┌──────────────────────────────────────────────────────────────────────────┐
+│ UI layer (Compose, Navigation 3)                                         │
+│  HostListScreen  HostEditScreen  TerminalScreen  KeyListScreen  Settings │
+│        │               │               │               │                 │
+│  ViewModels (one per screen, constructed from AppContainer)             │
+└────────┼───────────────┼───────────────┼───────────────┼─────────────────┘
+         │               │               │               │
+┌────────▼───────────────▼───────────────▼───────────────▼─────────────────┐
+│ Domain / services                                                        │
+│  SessionManager ◄──── SshConnectionService (foreground service)         │
+│     │  owns N × TerminalSessionController                                │
+│     │        ├─ SshSession (interface)                                   │
+│     │        └─ TerminalEmulator (vendored Termux)                       │
+│  HostKeyVerifier        KeyManager                                       │
+└────────┬──────────────────────┬─────────────────────┬────────────────────┘
+         │                      │                     │
+┌────────▼─────────┐  ┌─────────▼─────────┐  ┌────────▼──────────────────┐
+│ ssh/             │  │ data/ (Room)      │  │ security/                 │
+│  SshClient       │  │  HostRepository   │  │  KeyVault (Keystore AES)  │
+│  JschSshClient   │  │  KnownHostRepo    │  │  KeyGenerator / Importer  │
+│  (JSch)          │  │  KeyRepository    │  │                           │
+└──────────────────┘  │  SettingsRepo     │  └───────────────────────────┘
+                      │  (DataStore)      │
+                      └───────────────────┘
+```
+
+---
+
+## 4. Module and package layout
+
+Gradle modules:
+
+| Module | Contents | Why separate |
+|---|---|---|
+| `:app` | Everything except the terminal engine | Single app module keeps build fast and simple |
+| `:terminal` | Vendored Termux `terminal-emulator` + `terminal-view`, patched (see §6) | Third-party code with its own license and style; must not be reformatted or mixed with app code |
+
+Do not split `:app` into more modules unless build time becomes a real problem.
+
+Packages inside `:app` (`app/src/main/kotlin/qbase/io/lightssh/`):
+
+```
+qbase.io.lightssh
+├── LightSshApp.kt              Application subclass; builds AppContainer
+├── AppContainer.kt             Manual DI graph (see §5)
+├── MainActivity.kt             Single activity; hosts Compose + Navigation 3
+├── Navigation.kt               NavDisplay + entry provider
+├── NavigationKeys.kt           @Serializable NavKey objects/classes
+│
+├── model/                      Pure Kotlin domain types; no Android imports
+│   ├── HostProfile.kt
+│   ├── AuthMethod.kt
+│   ├── KnownHost.kt
+│   ├── SshKey.kt               Key metadata (never private material)
+│   └── SessionState.kt
+│
+├── data/                       Persistence
+│   ├── db/
+│   │   ├── LightSshDatabase.kt Room database
+│   │   ├── HostEntity.kt / HostDao.kt
+│   │   ├── KnownHostEntity.kt / KnownHostDao.kt
+│   │   └── KeyEntity.kt / KeyDao.kt
+│   ├── HostRepository.kt       interface + RoomHostRepository
+│   ├── KnownHostRepository.kt  interface + RoomKnownHostRepository
+│   ├── KeyRepository.kt        interface + RoomKeyRepository
+│   └── SettingsRepository.kt   interface + DataStoreSettingsRepository
+│
+├── security/
+│   ├── KeyVault.kt             Encrypt/decrypt private key blobs with Keystore AES key
+│   ├── KeyGenerator.kt         Generate Ed25519 / RSA key pairs
+│   ├── KeyImporter.kt          Parse OpenSSH / PEM / PKCS#8 private keys
+│   └── Fingerprints.kt         SHA-256 fingerprint formatting (OpenSSH style)
+│
+├── ssh/
+│   ├── SshClient.kt            interface SshClient, SshSession, Credentials
+│   ├── JschSshClient.kt        JSch implementation
+│   ├── JschSession.kt          SshSession over a JSch ChannelShell
+│   ├── HostKeyVerifier.kt      Bridges JSch HostKeyRepository ↔ KnownHostRepository + UI prompt
+│   └── SshException.kt         Sealed error hierarchy (see §9)
+│
+├── session/
+│   ├── SessionManager.kt       Process-scoped registry of live sessions
+│   ├── TerminalSessionController.kt  Glues SshSession ↔ TerminalEmulator
+│   └── SshConnectionService.kt Foreground service
+│
+└── ui/
+    ├── theme/
+    ├── hosts/                  HostListScreen, HostEditScreen + ViewModels
+    ├── terminal/               TerminalScreen, ExtraKeysRow, TerminalViewModel
+    ├── keys/                   KeyListScreen, KeyDetailScreen, GenerateKeyDialog
+    ├── settings/               SettingsScreen
+    └── common/                 Shared composables, dialogs (HostKeyPromptDialog, PasswordPromptDialog)
+```
+
+### 4.1 Current state of the scaffold vs. this layout
+
+The scaffold predates this document. Known gaps to close as work proceeds:
+
+- `ui/main/MainScreen*` → becomes `ui/hosts/HostListScreen*`.
+- `data/HostRepository.kt` contains `InMemoryHostRepository` → replace with Room.
+- `model/HostProfile.kt` contains `AuthMethod` → move to its own file.
+- `ssh/JschSshClient.kt` is a stub that throws `NotImplementedError`.
+- No `LightSshApp`, `AppContainer`, `:terminal` module, Room or DataStore yet.
+
+---
+
+## 5. Dependency injection (`AppContainer`)
+
+```kotlin
+class AppContainer(context: Context) {
+  private val appContext = context.applicationContext
+  val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+  val database: LightSshDatabase by lazy { LightSshDatabase.build(appContext) }
+
+  val hostRepository: HostRepository by lazy { RoomHostRepository(database.hostDao()) }
+  val knownHostRepository: KnownHostRepository by lazy { RoomKnownHostRepository(database.knownHostDao()) }
+  val keyRepository: KeyRepository by lazy { RoomKeyRepository(database.keyDao(), keyVault, appContext.filesDir) }
+  val settingsRepository: SettingsRepository by lazy { DataStoreSettingsRepository(appContext) }
+
+  val keyVault: KeyVault by lazy { AndroidKeystoreKeyVault() }
+  val keyManager: KeyManager by lazy { KeyManager(keyRepository, keyVault) }
+
+  val hostKeyPrompter = HostKeyPrompter()   // suspending bridge to UI, see §8.3
+  val sshClient: SshClient by lazy { JschSshClient(knownHostRepository, hostKeyPrompter) }
+  val sessionManager: SessionManager by lazy { SessionManager(appContext, sshClient, keyManager, appScope) }
+}
+```
+
+Rules:
+
+- `LightSshApp.onCreate` creates the one `AppContainer`; access via
+  `(context.applicationContext as LightSshApp).container`.
+- ViewModels are created with `viewModel { FooViewModel(container.x, container.y) }`
+  (the `viewModel(initializer = …)` factory). Never construct repositories inside a ViewModel.
+- Tests construct classes directly with fakes; they never touch `AppContainer`.
+
+---
+
+## 6. Terminal subsystem
+
+### 6.1 Choice
+
+We use the Termux **terminal-emulator** (VT100/xterm state machine, screen buffer,
+scrollback) and **terminal-view** (Android `View` rendering + input) libraries,
+licensed Apache-2.0 (verify the license header when vendoring and keep `NOTICE`).
+
+### 6.2 Why vendored, not a Maven dependency
+
+Upstream `TerminalSession` is `final` and spawns a **local** subprocess through JNI
+(`JNI.createSubprocess`). `TerminalView` is hard-wired to `TerminalSession`. Neither fits
+a remote byte stream. So:
+
+1. Copy `terminal-emulator` and `terminal-view` sources into `:terminal` at a pinned
+   upstream tag (see §6.2.1; never copy by hand).
+2. **Delete** the JNI layer and native code (`JNI.java`, `jni/` C sources, `ndk` config).
+3. Introduce an abstraction, e.g. `abstract class TerminalSessionBase : TerminalOutput`,
+   with what `TerminalView` needs: `getEmulator()`, `write(bytes)`, `updateSize(cols, rows,
+   cellW, cellH)`, `getTitle()`, `isRunning()`. Make `TerminalView` depend on it instead of
+   the concrete `TerminalSession`.
+
+Steps 2–3 are our patches. They are kept as a patch series (§6.2.1), not as free edits.
+
+`:terminal` is the **only** place Java sources are allowed.
+
+### 6.2.1 Maintaining the vendored code (pristine upstream + patch series)
+
+Goal: an upstream update is a mechanical, reviewable operation, and "what did we change
+in Termux?" is always answered by reading `terminal/patches/`.
+
+Layout:
+
+```
+terminal/
+├── UPSTREAM.md        Upstream repo URL, pinned tag + full commit SHA, import date,
+│                      list of upstream paths copied, license (Apache-2.0) note
+├── LICENSE, NOTICE    Copied from upstream; required by Apache-2.0. Never delete
+├── patches/           Our changes, numbered and applied in order, one concern per patch:
+│   ├── 0001-remove-jni-subprocess.patch
+│   ├── 0002-add-terminal-session-base.patch
+│   └── 0003-terminalview-use-session-base.patch
+├── build.gradle.kts   Ours (not upstream). Uses the project's compile settings (Java 21)
+└── src/               GENERATED: upstream sources at the pinned tag + patches applied.
+                       Committed to git, but never edited directly (see rules below)
+scripts/update-terminal.sh <tag>
+```
+
+`scripts/update-terminal.sh <tag>` must:
+
+1. Shallow-clone `https://github.com/termux/termux-app` at `<tag>` into a temp dir (in the
+   scratchpad, not the repo).
+2. Replace `terminal/src/` with the upstream `terminal-emulator/src` and `terminal-view/src`
+   contents (merged into one source set), and refresh `LICENSE`/`NOTICE`.
+3. Apply `terminal/patches/*.patch` in order with `git apply --3way`. Stop at the first
+   patch that fails, and print which one.
+4. Write `<tag>`, the resolved commit SHA and the date into `UPSTREAM.md`.
+5. Run `./gradlew :terminal:test :app:assembleDebug`.
+
+The script is idempotent: running it with the current pinned tag must produce no diff.
+That's how CI or a session checks that `src/` hasn't been hand-edited.
+
+**Updating to a new upstream version:**
+
+1. Check what changed upstream in `terminal-emulator/` and `terminal-view/` since the pinned
+   commit (`git log <old>..<new> -- terminal-emulator terminal-view`). Termux releases can
+   be watched on GitHub ("Watch → Custom → Releases"). Security or crash fixes in the
+   emulator parser are the main reason to update; there's no need to chase every release.
+2. Run `scripts/update-terminal.sh <new-tag>`.
+3. If every patch applies: review the upstream diff, run unit tests, smoke-test on a device
+   (vim, htop, tmux, resizing, Unicode/emoji, a large `cat`), then commit as
+   `Update Termux terminal to <tag>`, with the upstream changes summarized in the message.
+4. If a patch conflicts: resolve the conflict markers in `terminal/src/`, then **regenerate
+   that patch** from the resolved tree, so the next update starts clean. Re-run the script
+   with the same tag to confirm it now applies cleanly and produces no diff.
+
+**Changing our patches** (e.g. `TerminalView` needs a new hook):
+
+1. Make the edit in `terminal/src/`.
+2. Fold it into the relevant patch, or add a new numbered patch with one concern. Regenerate
+   the patch as a diff between pristine upstream and the edited tree.
+3. Re-run the script with the pinned tag; it must reproduce `src/` exactly.
+
+**Rules:**
+
+- Never reformat, re-lint, rename or "clean up" vendored code; every unnecessary hunk makes
+  future patches conflict. Keep patches as small as possible.
+- Anything that doesn't strictly need to touch Termux classes belongs in `:app`
+  (`TerminalSessionController`, extra-keys, clipboard, Compose wrapper), not in a patch.
+- Don't migrate vendored Java to Kotlin.
+- Keep `LICENSE`/`NOTICE` and `UPSTREAM.md` current on every update.
+- Rejected alternatives: a git vendor branch (our changes would be spread across merge
+  history instead of named patches), and a separate published fork (a second repo and a
+  release pipeline, too heavy for about three patches).
+
+### 6.3 `TerminalSessionController` (in `:app`, `session/`)
+
+Implements `TerminalSessionBase` for one SSH session.
+
+```
+ remote ──bytes──► JSch ChannelShell.inputStream
+                      │  (reader thread, blocking read, 8 KiB buffer)
+                      ▼
+                 mainHandler.post { emulator.append(buf, n); notifyScreenUpdate() }
+                      │
+                      ▼
+                 TerminalView.onScreenUpdated() → invalidate()
+
+ keypress ──► TerminalView → controller.write(bytes)
+                      │
+                      ▼
+                 outgoing Channel<ByteArray> (unbounded)
+                      │  (writer coroutine on Dispatchers.IO)
+                      ▼
+                 ChannelShell.outputStream.write + flush
+```
+
+Threading rules:
+
+- `TerminalEmulator` is **not thread-safe**. Only the main thread may call `append`,
+  `resize` or read the screen. The reader thread posts to the main looper.
+- Back-pressure: if a post is still pending, the reader coalesces into one buffer (cap
+  e.g. 64 KiB) instead of flooding the message queue. This keeps `cat bigfile` from
+  freezing the UI.
+- Writes never block the main thread; they go through the outgoing channel.
+- Resize: `TerminalView` computes cols/rows → controller calls `emulator.resize` (main)
+  and `SshSession.resizePty(cols, rows, widthPx, heightPx)` (IO). Debounce ~100 ms.
+- Emulator `TerminalOutput` callbacks (`write` for terminal replies such as DSR responses,
+  `onBell`, `titleChanged`, `onCopyTextToClipboard`, `onPasteTextFromClipboard`) are
+  handled by the controller; clipboard goes through `ClipboardManager`.
+
+### 6.4 Compose integration
+
+`TerminalScreen` hosts `TerminalView` through `AndroidView`. The `TerminalView` instance
+is created per screen, then `attachSession(controller)` is called; the controller (and
+its emulator and scrollback) lives in `SessionManager`, so rotating the screen or leaving
+and coming back re-attaches without losing state. An `ExtraKeysRow` composable sits above
+the IME and injects key events through the controller's key handling (with sticky Ctrl/Alt).
+
+Terminal type sent to the server: `xterm-256color`. Charset: UTF-8 only.
+
+---
+
+## 7. SSH layer
+
+### 7.1 Library
+
+`com.github.mwiede:jsch` (a maintained JSch fork): pure Java, small, supports modern
+algorithms (curve25519, ed25519, chacha20-poly1305, aes-gcm, rsa-sha2-256/512).
+
+**Ed25519 on Android:** JSch's Ed25519/X25519 support needs either JDK 15+ EdDSA classes or
+Bouncy Castle. Android's JCA does not reliably provide what JSch looks for. **Spike task:**
+check whether JSch's Ed25519 works out of the box on API 36; if not, add Bouncy Castle
+(`org.bouncycastle:bcprov-jdk18on`), register only what is needed, and record the size
+cost in §11. Don't assume either way without testing on a device.
+
+### 7.2 Interfaces (`ssh/SshClient.kt`)
+
+```kotlin
+interface SshClient {
+  /** Connects, verifies host key, authenticates, opens a PTY shell. Suspends; IO-bound. */
+  suspend fun connect(request: ConnectRequest): SshSession
+}
+
+data class ConnectRequest(
+  val host: HostProfile,
+  val credentials: Credentials,
+  val pty: PtySpec,                  // term = "xterm-256color", cols, rows, widthPx, heightPx
+  val connectTimeout: Duration = 15.seconds,
+  val keepAliveInterval: Duration = 30.seconds,
+  val keepAliveMaxMissed: Int = 3,
+)
+
+sealed interface Credentials {
+  class Password(val value: CharArray) : Credentials           // zeroed by caller after connect
+  class PrivateKey(val keyId: String, val decrypted: ByteArray, val passphrase: CharArray?) : Credentials
+}
+
+interface SshSession : AutoCloseable {
+  val state: StateFlow<SessionState>   // Connecting, Connected, Disconnected(reason)
+  val input: InputStream               // remote → local (consumed by the controller's reader thread)
+  suspend fun write(data: ByteArray)
+  suspend fun resizePty(cols: Int, rows: Int, widthPx: Int, heightPx: Int)
+  override fun close()
+}
+```
+
+`SshSession` exposes a blocking `InputStream` rather than a `Flow<ByteArray>` because
+the terminal read loop is a dedicated thread (§6.3); this avoids per-chunk allocation and
+coroutine overhead. (The scaffold currently uses `Flow<ByteArray>`; switch when implementing.)
+
+### 7.3 `JschSshClient.connect` sequence
+
+1. `withContext(Dispatchers.IO)`.
+2. `JSch()`; set `HostKeyRepository` to our `HostKeyVerifier` adapter (§8.3). **Never**
+   set `StrictHostKeyChecking=no`.
+3. Create the session: `jsch.getSession(user, host, port)`. Config:
+   - `PreferredAuthentications`: `publickey,keyboard-interactive,password` (ordered by
+     what the profile has).
+   - Algorithm lists: prefer `curve25519-sha256`, `ssh-ed25519`, `chacha20-poly1305@openssh.com`,
+     `aes256-gcm@openssh.com`; disable `ssh-rsa` (SHA-1) signatures and `diffie-hellman-group1`.
+   - `setServerAliveInterval(30s)`, `setServerAliveCountMax(3)`.
+4. Add credentials: password via `UserInfo`/`setPassword(String)`. (JSch takes a `String`;
+   accept that limitation, keep its lifetime short and don't store it.) Keys go through
+   `jsch.addIdentity(name, privateKeyBytes, publicKeyBytes, passphraseBytes)`, with the
+   byte arrays zeroed afterwards.
+5. `session.connect(timeoutMs)`. Map exceptions to `SshException` (§9).
+6. Open a `ChannelShell`: `setPtyType("xterm-256color", cols, rows, wPx, hPx)`,
+   `setAgentForwarding(false)`, `connect()`.
+7. Return a `JschSession` wrapping session + channel; launch a watcher that flips `state`
+   to `Disconnected` when the channel reaches EOF or the session drops.
+
+`keyboard-interactive` prompts (OTP, 2FA) go through the same suspending UI-prompt bridge
+used for host keys (§8.3), as `PromptRequest.KeyboardInteractive`.
+
+---
+
+## 8. Security design
+
+### 8.1 Threat model (summary)
+
+| Threat | Mitigation |
+|---|---|
+| Device theft / other app reads files | Private keys encrypted with Keystore-wrapped AES key; app-private storage only; `allowBackup=false` |
+| MITM on first or later connection | TOFU known-hosts; mismatch is a hard, scary block (no "connect anyway" button in v1, only "remove old key" from host details) |
+| Secrets in logs / crash reports | No logging of hostnames+usernames at INFO, never of passwords/keys; no third-party crash SDK |
+| Weak algorithms | Algorithm allow-list in §7.3 |
+| Shoulder surfing / screenshots | Password fields use `KeyboardType.Password`; optional `FLAG_SECURE` setting on terminal |
+| Clipboard leakage | Copied private keys are never placed on the clipboard; only public keys are copyable |
+
+### 8.2 Key storage (`security/KeyVault`)
+
+SSH private keys are created and used **in software** (JSch must sign with raw key
+material), so Keystore cannot hold the SSH key itself. Instead:
+
+- A single AES-256-GCM **wrapping key** lives in Android Keystore under alias
+  `lightssh_key_vault_v1`, created with `KeyGenParameterSpec` (`PURPOSE_ENCRYPT|DECRYPT`,
+  `BLOCK_MODE_GCM`, `ENCRYPTION_PADDING_NONE`, `setIsStrongBoxBacked(true)` with fallback
+  to TEE on `StrongBoxUnavailableException`).
+- Each private key is stored in OpenSSH format, encrypted with that wrapping key, at
+  `filesDir/keys/<keyId>.bin` as `[version:1][iv:12][ciphertext+tag]`.
+- Room `keys` table stores **metadata only**: id, name, type, bits, public key (OpenSSH
+  one-line), SHA-256 fingerprint, createdAt, hasPassphrase.
+- Decryption happens right before `addIdentity` and the plaintext `ByteArray` is zeroed
+  immediately afterwards.
+- Optional v1.x: per-key "require biometric" using a second Keystore key with
+  `setUserAuthenticationRequired(true)` + `BiometricPrompt`. Design `KeyVault` so a key
+  can name which wrapping key it uses (`wrapAlias` column).
+
+Key generation: Ed25519 (default) and RSA 3072/4096. Import: OpenSSH (`-----BEGIN OPENSSH
+PRIVATE KEY-----`), PEM PKCS#1/PKCS#8, with or without passphrase. On import, if the key
+has a passphrase, ask whether to keep it (prompt per connect) or strip it (rely on Keystore
+wrapping only).
+
+### 8.3 Host-key verification and UI prompts
+
+`HostKeyVerifier` implements JSch `HostKeyRepository`:
+
+- `check(host, key)` looks up `known_hosts` by `(hostname, port)` (with `[host]:port`
+  normalization like OpenSSH), then returns `OK`, `NOT_INCLUDED` or `CHANGED`.
+- `NOT_INCLUDED` → suspend on `HostKeyPrompter.ask(PromptRequest.UnknownHostKey(host,
+  keyType, sha256Fingerprint))`. On accept, store it; on reject, abort with
+  `SshException.HostKeyRejected`.
+- `CHANGED` → abort with `SshException.HostKeyChanged(expected, actual)`. The UI shows a
+  blocking warning with both fingerprints.
+
+`HostKeyPrompter` bridges the IO thread to the UI:
+
+```kotlin
+class HostKeyPrompter {
+  private val _pending = MutableStateFlow<PendingPrompt?>(null)
+  val pending: StateFlow<PendingPrompt?> = _pending
+  suspend fun ask(req: PromptRequest): PromptResponse  // sets pending, awaits a CompletableDeferred
+  fun respond(id: Long, response: PromptResponse)
+}
+```
+
+Because JSch calls `check` on a blocking thread, the adapter uses `runBlocking` on the
+JSch connect thread (already off the main thread). It never runs on main. A prompt that
+gets no answer within 60 s is treated as a rejection. The `TerminalScreen` (or a global
+dialog host in `MainActivity`) collects `pending` and shows `HostKeyPromptDialog` /
+`PasswordPromptDialog`. If the app is in the background, the service notification shows
+"Action required" and tapping it opens the prompt.
+
+Fingerprints are displayed exactly like OpenSSH: `SHA256:<base64 without padding>`.
+
+### 8.4 Manifest and platform hardening
+
+- `android:allowBackup="false"` plus `dataExtractionRules` excluding everything.
+- No `android:usesCleartextTraffic` concerns (SSH is not HTTP), but keep the default
+  network security config.
+- Release builds: R8 on (`isMinifyEnabled = true`, `isShrinkResources = true`), with the JSch
+  keep rules in `app/proguard-rules.pro`.
+
+---
+
+## 9. Error model
+
+```kotlin
+sealed class SshException(message: String, cause: Throwable? = null) : Exception(message, cause) {
+  class UnknownHost(val host: String, cause: Throwable) : SshException(...)
+  class ConnectionRefused(cause: Throwable) : SshException(...)
+  class Timeout(cause: Throwable) : SshException(...)
+  class NetworkUnavailable : SshException(...)
+  class HostKeyRejected : SshException(...)
+  class HostKeyChanged(val expectedFp: String, val actualFp: String) : SshException(...)
+  class AuthFailed(val methodsTried: List<String>) : SshException(...)
+  class KeyDecryptFailed(cause: Throwable) : SshException(...)   // bad passphrase / Keystore invalidated
+  class ProtocolError(cause: Throwable) : SshException(...)
+  class Disconnected(val reason: String?) : SshException(...)
+}
+```
+
+- `JschSshClient` is the **only** place that catches `JSchException` and maps it by
+  message/cause (e.g. `UnknownHostException`, `ConnectException`, `SocketTimeoutException`,
+  "Auth fail").
+- UI maps each subtype to a string resource. Raw exception messages are never shown as the
+  primary text.
+- `KeyPermanentlyInvalidatedException` from Keystore → `KeyDecryptFailed`, and the key is
+  marked unusable with a "re-import required" message.
+
+---
+
+## 10. Session lifecycle and background execution
+
+### 10.1 `SessionManager`
+
+Process-scoped (lives in `AppContainer`). Responsibilities:
+
+- `suspend fun open(hostId: String, credentials: Credentials): SessionId`
+- `val sessions: StateFlow<List<SessionInfo>>` (id, hostLabel, state, title, startedAt)
+- `fun controller(id: SessionId): TerminalSessionController?`
+- `fun close(id: SessionId)`, `fun closeAll()`
+- Starts `SshConnectionService` when the first session opens, stops it when the last one closes.
+
+`SessionState`: `Connecting → Connected → Disconnected(reason: SshException?)`. A
+disconnected session stays in the list (scrollback still readable) until the user dismisses
+it or presses **Reconnect**, which reopens the SSH session using the same host profile
+(prompting for the password again if needed) and attaches it to the **same** emulator.
+
+### 10.2 `SshConnectionService`
+
+- Foreground service, `android:foregroundServiceType="specialUse"` with
+  `<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+  android:value="Maintains user-initiated interactive SSH terminal sessions"/>`.
+  Do **not** use `dataSync` (it's time-limited on recent Android versions). Re-check the
+  Android 17 FGS rules before release.
+- Permissions: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`,
+  `POST_NOTIFICATIONS` (requested at first connect; the service still runs if denied, but
+  the notification is hidden).
+- Started with `startForegroundService` from `SessionManager.open` while the app is in the
+  foreground (the user just tapped connect), which satisfies background-start restrictions.
+- Ongoing notification: "N active sessions", tap → `MainActivity` (session list), action
+  "Disconnect all".
+- The service holds **no** session logic; it only keeps the process at foreground
+  priority. All state is in `SessionManager`.
+- Optional `WifiManager.WifiLock` is **not** used in v1; SSH keep-alives suffice.
+
+### 10.3 Network changes
+
+`SessionManager` registers a `ConnectivityManager.NetworkCallback`. On `onLost` for the
+network a session was on, the session is marked `Disconnected(NetworkUnavailable)` without
+waiting for keep-alive timeouts. There's no automatic reconnect in v1 (a reconnect would
+need to re-prompt for passwords); the UI offers one-tap **Reconnect**.
+
+### 10.4 Process death
+
+If the process is killed, all sessions are lost (TCP connections can't survive). On cold
+start, nothing is restored except the host list. This is expected and documented to users.
+
+---
+
+## 11. Persistence
+
+### 11.1 Room (`LightSshDatabase`, version 1)
+
+Room needs **KSP**; add the `com.google.devtools.ksp` plugin, with its version matched to
+the Kotlin version in `gradle/libs.versions.toml`. Export the schema to `app/schemas/` and
+commit it. Every schema change needs a `Migration` plus a migration test. Destructive
+migration is never allowed.
+
+```
+hosts
+  id TEXT PK (UUID)          label TEXT NOT NULL        hostname TEXT NOT NULL
+  port INT NOT NULL DEFAULT 22                          username TEXT NOT NULL
+  auth_type TEXT NOT NULL ('password' | 'key')          key_id TEXT NULL → keys.id (ON DELETE SET NULL)
+  sort_order INT NOT NULL    created_at INT             last_connected_at INT NULL
+  color_tag TEXT NULL
+
+known_hosts
+  id INTEGER PK AUTOINCREMENT
+  host_pattern TEXT NOT NULL      -- "example.com" or "[example.com]:2222" (OpenSSH form)
+  key_type TEXT NOT NULL          -- "ssh-ed25519", "ecdsa-sha2-nistp256", "rsa-sha2-512", ...
+  public_key BLOB NOT NULL        -- raw SSH wire-format key blob
+  fingerprint_sha256 TEXT NOT NULL
+  added_at INT NOT NULL
+  UNIQUE(host_pattern, key_type)
+
+keys
+  id TEXT PK (UUID)          name TEXT NOT NULL         type TEXT NOT NULL ('ed25519'|'rsa'|'ecdsa')
+  bits INT NULL              public_key_openssh TEXT NOT NULL
+  fingerprint_sha256 TEXT NOT NULL                      has_passphrase INT NOT NULL
+  wrap_alias TEXT NOT NULL   created_at INT NOT NULL
+```
+
+Repositories expose `Flow` for observation and `suspend` functions for writes. Entities
+never leave the `data/` package; repositories map them to `model/` types.
+
+### 11.2 DataStore (settings only)
+
+`androidx.datastore:datastore-preferences` for UI settings: font size, color scheme,
+keep-screen-on, `FLAG_SECURE`, extra-keys layout, scrollback lines (default 5,000).
+
+### 11.3 Dependency register
+
+| Dependency | Reason | Status |
+|---|---|---|
+| Compose BOM, Material 3, Activity, Lifecycle | UI | in scaffold |
+| Navigation 3 (`navigation3-runtime/ui`, `lifecycle-viewmodel-navigation3`) | Navigation | in scaffold |
+| kotlinx-serialization (plugin) | `@Serializable` NavKeys | in scaffold |
+| `com.github.mwiede:jsch` | SSH-2 protocol | in scaffold |
+| Room (+ KSP) | hosts, known_hosts, keys metadata | to add |
+| DataStore Preferences | settings | to add |
+| `androidx.biometric` | optional biometric key unlock | v1.x, only if implemented |
+| Bouncy Castle | only if the Ed25519 spike (§7.1) requires it | undecided |
+| Termux terminal-emulator / terminal-view | vendored into `:terminal`, not a Maven dep | to add |
+
+Anything not in this table needs a justification added here before it goes in.
+
+---
+
+## 12. UI and navigation
+
+Navigation 3 keys (`NavigationKeys.kt`):
+
+```kotlin
+@Serializable data object HostList : NavKey
+@Serializable data class HostEdit(val hostId: String?) : NavKey      // null = new
+@Serializable data class Terminal(val sessionId: String) : NavKey
+@Serializable data object KeyList : NavKey
+@Serializable data class KeyDetail(val keyId: String) : NavKey
+@Serializable data object Settings : NavKey
+```
+
+Screens:
+
+| Screen | Contents |
+|---|---|
+| HostList (start) | Active sessions section (from `SessionManager.sessions`) + saved hosts; FAB "Add host"; tap host → connect flow; long-press → edit/delete |
+| HostEdit | label, hostname, port, username, auth method (password / pick key); validation inline |
+| Terminal | `TerminalView` + `ExtraKeysRow`; top bar with session title, session switcher, disconnect/reconnect |
+| KeyList | keys with type + fingerprint; FAB "Generate" / "Import" |
+| KeyDetail | public key (copy/share), fingerprint, rename, delete (with "used by N hosts" warning) |
+| Settings | DataStore-backed preferences |
+
+Connect flow: tap host → if password auth, `PasswordPromptDialog` → `SessionManager.open`
+→ navigate to `Terminal(sessionId)` immediately, showing a "Connecting…" overlay → host-key
+prompt (if any) appears over the terminal → connected or an error banner with Retry.
+
+ViewModels expose a single `StateFlow<UiState>` (sealed or data class) plus intent
+methods. They never hold `Context`, `View` or JSch objects.
+
+---
+
+## 13. Testing strategy
+
+| Layer | Test type | Location | Notes |
+|---|---|---|---|
+| model, Fingerprints, KeyImporter parsing | JVM unit | `app/src/test` | Pure Kotlin, fast |
+| ViewModels | JVM unit with fake repos + `kotlinx-coroutines-test` | `app/src/test` | Use `StandardTestDispatcher`, `Dispatchers.setMain` |
+| HostKeyVerifier logic | JVM unit with fake `KnownHostRepository` and prompter | `app/src/test` | Cover OK / new / changed / timeout |
+| Room DAOs + migrations | Instrumented | `app/src/androidTest` | `MigrationTestHelper` |
+| KeyVault (Keystore) | Instrumented | `app/src/androidTest` | Keystore isn't available on the JVM |
+| JschSshClient end-to-end | Instrumented, against a test sshd | `app/src/androidTest` | sshd on the host reached via `10.0.2.2` from the emulator; test is skipped unless `-Pe2e=true` |
+| Compose screens | Instrumented Compose tests | `app/src/androidTest` | Test the stateless `Screen(uiState, …)` overloads |
+| `:terminal` patches | JVM unit | `terminal/src/test` | Keep upstream's emulator tests running |
+
+Commands:
+
+```sh
+./gradlew :app:testDebugUnitTest
+./gradlew :app:connectedDebugAndroidTest
+./gradlew :app:assembleRelease   # verifies R8 rules
+```
+
+---
+
+## 14. Conventions for contributors (and Claude Code sessions)
+
+- **Read this file first.** Before structural work, check the relevant section; update it in
+  the same change if a decision changes. Record notable decisions in §15.
+- Kotlin style: `kotlin.code.style=official`, 2-space indent (match existing files).
+- Every Composable screen has two overloads: a stateful one that takes the ViewModel, and a
+  stateless `internal` one that takes `UiState` + lambdas (for previews and tests).
+- Strings go in `res/values/strings.xml`; no hard-coded user-visible text.
+- No `!!` in production code. No `GlobalScope`. Use `appScope` or `viewModelScope`.
+- Zero secrets after use: `CharArray.fill('\u0000')`, `ByteArray.fill(0)`.
+- Logging: a thin `Log` wrapper that is a no-op in release for DEBUG/VERBOSE. Never log
+  secrets, key material or full terminal output.
+- Package moves: verify the file count before and after; untracked files are not protected by git.
+- When adding a dependency, put it in `gradle/libs.versions.toml` and §11.3.
+
+---
+
+## 15. Decision log
+
+| Date | Decision | Alternatives considered |
+|---|---|---|
+| 2026-12-12 | minSdk 36 / targetSdk 37 | Lower minSdk (wider reach) — not needed now |
+| 2026-12-12 | JSch (mwiede fork) for SSH | sshj (heavier, more dependencies), Apache MINA SSHD (much heavier) |
+| 2026-12-12 | Termux terminal libraries, vendored + patched | Own Compose emulator (too much effort), upstream via JitPack (tied to local subprocess) |
+| 2026-12-12 | Foreground service (`specialUse`) for background sessions | Foreground-only sessions |
+| 2026-12-12 | Manual DI via `AppContainer` + Room | Hilt + Room, DataStore-only |
+| 2026-12-12 | v1 = shell + key management; forwarding & SFTP deferred | — |
+| 2026-12-12 | Java 21 toolchain and bytecode target | 17 (made Gradle download a separate JDK; no benefit), 25 (newer, less tested in AGP/D8, no benefit). Termux targets Java 8, so its vendored code compiles under 21 |
+| 2026-12-12 | Vendored Termux kept as a pristine upstream copy + numbered patch series, regenerated by `scripts/update-terminal.sh` (§6.2.1) | git vendor branch, separately published fork |
+| 2026-12-12 | Keys wrapped by a Keystore AES-GCM key, not stored in Keystore directly | Keystore-resident signing keys (JSch can't use them without custom signer work) |
+
+---
+
+## 16. Open questions / risks
+
+1. **Ed25519 support in JSch on Android** without Bouncy Castle — spike needed (§7.1).
+2. **Termux vendoring effort** — size of the `TerminalView` ↔ `TerminalSession` patch (§6.2.1);
+   timebox it, and if it becomes large, consider forking only `terminal-view`.
+3. **Android 17 behavior changes** (FGS rules, background network) — re-verify §10 against
+   the final Android 17 behavior-changes page before release.
+4. **JSch password as `String`** — can't be zeroed; accepted for v1.
+5. **IME handling** in `TerminalView` inside Compose (insets, `adjustResize`, hardware
+   keyboards) — test on a physical device early.
