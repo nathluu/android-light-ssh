@@ -16,6 +16,9 @@ import qbase.io.lightssh.data.db.LightSshDatabase
 import qbase.io.lightssh.security.AndroidKeystoreKeyVault
 import qbase.io.lightssh.security.KeyManager
 import qbase.io.lightssh.security.KeyVault
+import qbase.io.lightssh.ssh.JschSshClient
+import qbase.io.lightssh.ssh.SshClient
+import qbase.io.lightssh.ssh.UserPrompter
 
 /** Manual DI graph (DESIGN.md §5). One instance per process, owned by [LightSshApp]. */
 class AppContainer(context: Context) {
@@ -31,4 +34,7 @@ class AppContainer(context: Context) {
 
   val keyVault: KeyVault by lazy { AndroidKeystoreKeyVault() }
   val keyManager: KeyManager by lazy { KeyManager(keyRepository, keyVault, appContext.filesDir) }
+
+  val userPrompter = UserPrompter()
+  val sshClient: SshClient by lazy { JschSshClient(knownHostRepository, userPrompter) }
 }

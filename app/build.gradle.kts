@@ -42,6 +42,11 @@ android {
   }
 }
 
+// E2E SSH tests run only with LIGHTSSH_E2E=1; make that an input so cached results can't hide a skip.
+tasks.withType<Test>().configureEach {
+  inputs.property("lightsshE2e", providers.environmentVariable("LIGHTSSH_E2E").orElse("0"))
+}
+
 room {
   schemaDirectory("$projectDir/schemas")
 }

@@ -154,6 +154,7 @@ qbase.io.lightssh
 │   ├── JschSshClient.kt        JSch implementation
 │   ├── JschSession.kt          SshSession over a JSch ChannelShell
 │   ├── HostKeyVerifier.kt      Bridges JSch HostKeyRepository ↔ KnownHostRepository + UI prompt
+│   ├── UserPrompter.kt         Suspending connect-thread ↔ UI prompt bridge (host keys, 2FA, passphrases)
 │   └── SshException.kt         Sealed error hierarchy (see §9)
 │
 ├── session/
@@ -186,7 +187,9 @@ Run `./gradlew :app:connectedDebugAndroidTest` on a physical device before relea
   generate/import, OpenSSH v1 output), `KeyManager` (encrypted files + metadata), key list,
   generate, import (file/paste, passphrase keep/strip) and key detail screens. Fixture keys
   made with `ssh-keygen` live in `app/src/test/resources/keys/`.
-- M3 SSH layer — not started (`ssh/JschSshClient.kt` is still a stub).
+- **M3 SSH layer — done (JVM + Docker E2E tested).** `JschSshClient`/`JschSession`,
+  `HostKeyVerifier` (TOFU), `UserPrompter`, `SshException` mapping, algorithm allow-list.
+  E2E tests: `tools/test-sshd/run.sh` then `LIGHTSSH_E2E=1 ./gradlew :app:testDebugUnitTest`.
 - M4 Terminal (`:terminal`) — not started.
 - M5 Sessions + foreground service — not started (tapping a host does nothing yet).
 - M6 Settings screen, polish, release build — not started.
@@ -210,8 +213,8 @@ class AppContainer(context: Context) {
   val keyVault: KeyVault by lazy { AndroidKeystoreKeyVault() }
   val keyManager: KeyManager by lazy { KeyManager(keyRepository, keyVault, appContext.filesDir) } // owns key files
 
-  val hostKeyPrompter = HostKeyPrompter()   // suspending bridge to UI, see §8.3
-  val sshClient: SshClient by lazy { JschSshClient(knownHostRepository, hostKeyPrompter) }
+  val userPrompter = UserPrompter()   // suspending bridge to UI, see §8.3
+  val sshClient: SshClient by lazy { JschSshClient(knownHostRepository, userPrompter) }
   val sessionManager: SessionManager by lazy { SessionManager(appContext, sshClient, keyManager, appScope) }
 }
 ```
@@ -424,16 +427,23 @@ coroutine overhead. (The scaffold currently uses `Flow<ByteArray>`; switch when 
 ### 7.3 `JschSshClient.connect` sequence
 
 1. `withContext(Dispatchers.IO)`.
-2. `JSch()`; set `HostKeyRepository` to our `HostKeyVerifier` adapter (§8.3). **Never**
-   set `StrictHostKeyChecking=no`.
+2. `JSch()`; set `HostKeyRepository` to our `HostKeyVerifier` adapter (§8.3) and
+   `StrictHostKeyChecking=yes`, the strictest mode, so JSch never prompts on its own. The verifier
+   asks the user about unknown keys inside `check()` and returns `OK` only after acceptance.
+   **Never** set `StrictHostKeyChecking=no`.
 3. Create the session: `jsch.getSession(user, host, port)`. Config:
    - `PreferredAuthentications`: `publickey,keyboard-interactive,password` (ordered by
      what the profile has).
-   - Algorithm lists: prefer `curve25519-sha256`, `ssh-ed25519`, `chacha20-poly1305@openssh.com`,
-     `aes256-gcm@openssh.com`; disable `ssh-rsa` (SHA-1) signatures and `diffie-hellman-group1`.
+   - Algorithm lists (constants in `JschSshClient`): KEX prefers the post-quantum hybrids
+     `mlkem768x25519-sha256` / `sntrup761x25519-sha512`, then `curve25519-sha256`, ECDH and DH
+     group14/16/18 with SHA-2. Host keys and pubkey signatures: `ssh-ed25519`, ECDSA, `rsa-sha2-512/256`.
+     Ciphers: `chacha20-poly1305@openssh.com`, AES-GCM, AES-CTR. MACs: SHA-2 (ETM first). No SHA-1
+     anywhere (`ssh-rsa` signatures, group1/group14-sha1), no compression, no `none` auth.
    - `setServerAliveInterval(30s)`, `setServerAliveCountMax(3)`.
-4. Add credentials: password via `UserInfo`/`setPassword(String)`. (JSch takes a `String`;
-   accept that limitation, keep its lifetime short and don't store it.) Keys go through
+4. Add credentials: password via `Session.setPassword(byte[])`, encoded straight from the
+   `CharArray` and zeroed after `connect` (no `String`). A single hidden "password" keyboard-interactive
+   prompt is answered with the same bytes; JSch converts that one answer to a `String`, which can't be
+   zeroed (accepted). Keys go through
    `jsch.addIdentity(name, privateKeyBytes, publicKeyBytes, passphraseBytes)`, with the
    byte arrays zeroed afterwards.
 5. `session.connect(timeoutMs)`. Map exceptions to `SshException` (§9).
@@ -490,16 +500,16 @@ wrapping only).
 
 - `check(host, key)` looks up `known_hosts` by `(hostname, port)` (with `[host]:port`
   normalization like OpenSSH), then returns `OK`, `NOT_INCLUDED` or `CHANGED`.
-- `NOT_INCLUDED` → suspend on `HostKeyPrompter.ask(PromptRequest.UnknownHostKey(host,
+- `NOT_INCLUDED` → suspend on `UserPrompter.ask(PromptRequest.UnknownHostKey(host,
   keyType, sha256Fingerprint))`. On accept, store it; on reject, abort with
   `SshException.HostKeyRejected`.
 - `CHANGED` → abort with `SshException.HostKeyChanged(expected, actual)`. The UI shows a
   blocking warning with both fingerprints.
 
-`HostKeyPrompter` bridges the IO thread to the UI:
+`UserPrompter` bridges the IO thread to the UI:
 
 ```kotlin
-class HostKeyPrompter {
+class UserPrompter {
   private val _pending = MutableStateFlow<PendingPrompt?>(null)
   val pending: StateFlow<PendingPrompt?> = _pending
   suspend fun ask(req: PromptRequest): PromptResponse  // sets pending, awaits a CompletableDeferred
@@ -746,6 +756,7 @@ Commands:
 | 2026-12-12 | v1 = shell + key management; forwarding & SFTP deferred | — |
 | 2026-12-12 | Java 21 toolchain and bytecode target | 17 (made Gradle download a separate JDK; no benefit), 25 (newer, less tested in AGP/D8, no benefit). Termux targets Java 8, so its vendored code compiles under 21 |
 | 2026-12-12 | Bouncy Castle required for JSch Ed25519/X25519 on Android | Ed25519-free v1 (rejected: Ed25519 is the default key type and curve25519 the preferred key exchange) |
+| 2026-12-12 | Host keys: JSch `StrictHostKeyChecking=yes` + our `HostKeyVerifier` prompts inside `check()`; if only other key types are known for a host, treat it as CHANGED | `ask` mode (JSch would offer to replace changed keys via `promptYesNo`) |
 | 2026-12-12 | Vendored Termux kept as a pristine upstream copy + numbered patch series, regenerated by `scripts/update-terminal.sh` (§6.2.1) | git vendor branch, separately published fork |
 | 2026-12-12 | Keys wrapped by a Keystore AES-GCM key, not stored in Keystore directly | Keystore-resident signing keys (JSch can't use them without custom signer work) |
 
@@ -758,6 +769,6 @@ Commands:
    timebox it, and if it becomes large, consider forking only `terminal-view`.
 3. **Android 17 behavior changes** (FGS rules, background network) — re-verify §10 against
    the final Android 17 behavior-changes page before release.
-4. **JSch password as `String`** — can't be zeroed; accepted for v1.
+4. ~~JSch password as `String`~~ — resolved: `setPassword(byte[])` (§7.3). Only keyboard-interactive answers still pass through `String`.
 5. **IME handling** in `TerminalView` inside Compose (insets, `adjustResize`, hardware
    keyboards) — test on a physical device early.
