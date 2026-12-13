@@ -15,6 +15,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -44,6 +45,7 @@ fun HostListScreen(
   onAddHost: () -> Unit,
   onEditHost: (String) -> Unit,
   onConnect: (HostProfile) -> Unit,
+  onOpenKeys: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val container = LocalContext.current.appContainer
@@ -55,6 +57,7 @@ fun HostListScreen(
     onEditHost = onEditHost,
     onDeleteHost = viewModel::delete,
     onConnect = onConnect,
+    onOpenKeys = onOpenKeys,
     modifier = modifier,
   )
 }
@@ -67,6 +70,7 @@ internal fun HostListScreen(
   onEditHost: (String) -> Unit,
   onDeleteHost: (String) -> Unit,
   onConnect: (HostProfile) -> Unit,
+  onOpenKeys: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var pendingDelete by remember { mutableStateOf<HostProfile?>(null) }
@@ -76,6 +80,11 @@ internal fun HostListScreen(
     topBar = {
       CenterAlignedTopAppBar(
         title = { Text(stringResource(R.string.app_name)) },
+        actions = {
+          IconButton(onClick = onOpenKeys) {
+            Icon(painterResource(R.drawable.ic_key), contentDescription = stringResource(R.string.keys))
+          }
+        },
         colors =
           TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -175,6 +184,7 @@ private fun HostListScreenPreview() {
       onEditHost = {},
       onDeleteHost = {},
       onConnect = {},
+      onOpenKeys = {},
     )
   }
 }

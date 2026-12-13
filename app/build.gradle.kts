@@ -94,6 +94,8 @@ dependencies {
 
   // SSH
   implementation(libs.ssh.jsch)
+  // JSch uses its Bouncy Castle classes for Ed25519/X25519 on Android (DESIGN.md §7.1)
+  implementation(libs.bouncycastle.bcprov)
 
   // Navigation
   implementation(libs.androidx.navigation3.ui)

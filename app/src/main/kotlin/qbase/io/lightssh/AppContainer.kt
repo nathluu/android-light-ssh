@@ -13,6 +13,9 @@ import qbase.io.lightssh.data.RoomKeyRepository
 import qbase.io.lightssh.data.RoomKnownHostRepository
 import qbase.io.lightssh.data.SettingsRepository
 import qbase.io.lightssh.data.db.LightSshDatabase
+import qbase.io.lightssh.security.AndroidKeystoreKeyVault
+import qbase.io.lightssh.security.KeyManager
+import qbase.io.lightssh.security.KeyVault
 
 /** Manual DI graph (DESIGN.md §5). One instance per process, owned by [LightSshApp]. */
 class AppContainer(context: Context) {
@@ -25,4 +28,7 @@ class AppContainer(context: Context) {
   val knownHostRepository: KnownHostRepository by lazy { RoomKnownHostRepository(database.knownHostDao()) }
   val keyRepository: KeyRepository by lazy { RoomKeyRepository(database.keyDao()) }
   val settingsRepository: SettingsRepository by lazy { DataStoreSettingsRepository(appContext) }
+
+  val keyVault: KeyVault by lazy { AndroidKeystoreKeyVault() }
+  val keyManager: KeyManager by lazy { KeyManager(keyRepository, keyVault, appContext.filesDir) }
 }

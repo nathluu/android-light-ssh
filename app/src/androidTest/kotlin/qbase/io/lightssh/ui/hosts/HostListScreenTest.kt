@@ -22,7 +22,7 @@ class HostListScreenTest {
   fun showsHostsAndConnectsOnTap() {
     var connected: HostProfile? = null
     rule.setContent {
-      HostListScreen(HostListUiState.Loaded(hosts), onAddHost = {}, onEditHost = {}, onDeleteHost = {}, onConnect = { connected = it })
+      HostListScreen(HostListUiState.Loaded(hosts), onAddHost = {}, onEditHost = {}, onDeleteHost = {}, onConnect = { connected = it }, onOpenKeys = {})
     }
     rule.onNodeWithText("Server A").assertExists()
     rule.onNodeWithText("me@b.example.com:2222").assertExists()
@@ -33,7 +33,7 @@ class HostListScreenTest {
   @Test
   fun showsEmptyState() {
     rule.setContent {
-      HostListScreen(HostListUiState.Loaded(emptyList()), onAddHost = {}, onEditHost = {}, onDeleteHost = {}, onConnect = {})
+      HostListScreen(HostListUiState.Loaded(emptyList()), onAddHost = {}, onEditHost = {}, onDeleteHost = {}, onConnect = {}, onOpenKeys = {})
     }
     rule.onNodeWithText("No saved hosts yet. Tap + to add one.").assertExists()
   }

@@ -30,4 +30,41 @@
     <string name="error_invalid_port">1–65535</string>
     <string name="error_invalid_hostname">Not a valid hostname or IP address</string>
     <string name="error_key_required">Choose a key</string>
+
+    <!-- Keys -->
+    <string name="ok">OK</string>
+    <string name="next">Next</string>
+    <string name="copy">Copy</string>
+    <string name="share">Share</string>
+    <string name="rename">Rename</string>
+    <string name="keys">Keys</string>
+    <string name="add_key">Add key</string>
+    <string name="no_keys">No keys yet. Tap + to generate or import one.</string>
+    <string name="generate_key">Generate key</string>
+    <string name="generate">Generate</string>
+    <string name="generate_failed">Couldn\'t generate the key.</string>
+    <string name="import_key">Import key</string>
+    <string name="import_key_file">Import from file</string>
+    <string name="import_key_paste">Paste private key</string>
+    <string name="import_action">Import</string>
+    <string name="key_name">Name</string>
+    <string name="private_key">Private key</string>
+    <string name="passphrase">Passphrase</string>
+    <string name="keep_passphrase">Keep passphrase (asked at every connect)</string>
+    <string name="import_error_unrecognized">This isn\'t a supported private key (OpenSSH or PEM).</string>
+    <string name="import_error_wrong_passphrase">Wrong passphrase.</string>
+    <string name="import_error_unsupported">This key type isn\'t supported.</string>
+    <string name="import_error_failed">Couldn\'t import the key.</string>
+    <string name="key_file_unreadable">Couldn\'t read that file (keys must be under 64 KB).</string>
+    <string name="key_not_found">This key no longer exists.</string>
+    <string name="fingerprint">Fingerprint</string>
+    <string name="public_key">Public key</string>
+    <string name="public_key_hint">Add the public key to ~/.ssh/authorized_keys on the server.</string>
+    <string name="key_has_passphrase">Protected by a passphrase.</string>
+    <string name="delete_key_title">Delete key?</string>
+    <string name="delete_key_message">The private key will be permanently erased from this device.</string>
+    <plurals name="delete_key_in_use">
+        <item quantity="one">The private key will be permanently erased. %d host uses it and will need another key.</item>
+        <item quantity="other">The private key will be permanently erased. %d hosts use it and will need another key.</item>
+    </plurals>
 </resources>
