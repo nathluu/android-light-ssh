@@ -1,6 +1,7 @@
 package qbase.io.lightssh.ui.hosts
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,11 +34,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import qbase.io.lightssh.R
 import qbase.io.lightssh.appContainer
 import qbase.io.lightssh.model.HostProfile
+import qbase.io.lightssh.model.SessionState
+import qbase.io.lightssh.session.SessionInfo
 import qbase.io.lightssh.ui.theme.LightSSHTheme
 
 @Composable
@@ -45,12 +49,14 @@ fun HostListScreen(
   onAddHost: () -> Unit,
   onEditHost: (String) -> Unit,
   onConnect: (HostProfile) -> Unit,
+  onOpenSession: (String) -> Unit,
   onOpenKeys: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val container = LocalContext.current.appContainer
   val viewModel: HostListViewModel = viewModel { HostListViewModel(container.hostRepository) }
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val sessions by container.sessionManager.sessions.collectAsStateWithLifecycle()
   HostListScreen(
     uiState = uiState,
     onAddHost = onAddHost,
@@ -58,6 +64,8 @@ fun HostListScreen(
     onDeleteHost = viewModel::delete,
     onConnect = onConnect,
     onOpenKeys = onOpenKeys,
+    sessions = sessions,
+    onOpenSession = onOpenSession,
     modifier = modifier,
   )
 }
@@ -72,6 +80,8 @@ internal fun HostListScreen(
   onConnect: (HostProfile) -> Unit,
   onOpenKeys: () -> Unit,
   modifier: Modifier = Modifier,
+  sessions: List<SessionInfo> = emptyList(),
+  onOpenSession: (String) -> Unit = {},
 ) {
   var pendingDelete by remember { mutableStateOf<HostProfile?>(null) }
 
@@ -105,10 +115,22 @@ internal fun HostListScreen(
       is HostListUiState.Error ->
         Box(contentModifier, contentAlignment = Alignment.Center) { Text(stringResource(R.string.error_loading_hosts)) }
       is HostListUiState.Loaded ->
-        if (uiState.hosts.isEmpty()) {
+        if (uiState.hosts.isEmpty() && sessions.isEmpty()) {
           Box(contentModifier, contentAlignment = Alignment.Center) { Text(stringResource(R.string.no_hosts)) }
         } else {
           LazyColumn(contentModifier) {
+            if (sessions.isNotEmpty()) {
+              item(key = "sessions-header") { SectionHeader(stringResource(R.string.active_sessions)) }
+              items(sessions, key = { "s-" + it.id }) { session ->
+                ListItem(
+                  modifier = Modifier.clickable { onOpenSession(session.id) },
+                  headlineContent = { Text(session.title?.takeIf { it.isNotBlank() } ?: session.host.label) },
+                  supportingContent = { Text(session.host.displayAddress) },
+                  trailingContent = { Text(sessionStateLabel(session.state)) },
+                )
+              }
+              item(key = "hosts-header") { SectionHeader(stringResource(R.string.saved_hosts)) }
+            }
             items(uiState.hosts, key = { it.id }) { host ->
               HostRow(
                 host = host,
@@ -141,6 +163,26 @@ internal fun HostListScreen(
     )
   }
 }
+
+@Composable
+private fun SectionHeader(text: String) {
+  Text(
+    text,
+    style = MaterialTheme.typography.labelLarge,
+    color = MaterialTheme.colorScheme.primary,
+    modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+  )
+}
+
+@Composable
+private fun sessionStateLabel(state: SessionState): String =
+  stringResource(
+    when (state) {
+      SessionState.Connecting -> R.string.session_connecting
+      SessionState.Connected -> R.string.session_connected
+      is SessionState.Disconnected -> R.string.session_disconnected
+    }
+  )
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

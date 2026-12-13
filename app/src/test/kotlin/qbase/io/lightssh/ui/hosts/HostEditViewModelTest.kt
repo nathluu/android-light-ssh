@@ -10,6 +10,7 @@ import qbase.io.lightssh.model.AuthMethod
 import qbase.io.lightssh.model.HostProfile
 import qbase.io.lightssh.testing.FakeHostRepository
 import qbase.io.lightssh.testing.FakeKeyRepository
+import qbase.io.lightssh.testing.FakeKnownHostRepository
 import qbase.io.lightssh.testing.MainDispatcherRule
 
 class HostEditViewModelTest {
@@ -38,7 +39,7 @@ class HostEditViewModelTest {
   @Test
   fun save_newHost_trimsAndDefaultsLabel() = runTest {
     val repo = FakeHostRepository()
-    val vm = HostEditViewModel(null, repo, FakeKeyRepository())
+    val vm = HostEditViewModel(null, repo, FakeKeyRepository(), FakeKnownHostRepository())
     vm.onFormChange(HostForm(hostname = " example.com ", port = "22", username = " me "))
     vm.save()
     val saved = repo.state.value.single()
@@ -52,7 +53,7 @@ class HostEditViewModelTest {
   @Test
   fun save_invalidForm_doesNotSave() = runTest {
     val repo = FakeHostRepository()
-    val vm = HostEditViewModel(null, repo, FakeKeyRepository())
+    val vm = HostEditViewModel(null, repo, FakeKeyRepository(), FakeKnownHostRepository())
     vm.save()
     assertTrue(repo.state.value.isEmpty())
     assertFalse(vm.uiState.value.saved)
@@ -63,7 +64,7 @@ class HostEditViewModelTest {
   fun editExisting_loadsAndKeepsId() = runTest {
     val host = HostProfile(id = "h1", label = "Box", hostname = "box", port = 2200, username = "u", auth = AuthMethod.PublicKey("k1"))
     val repo = FakeHostRepository(listOf(host))
-    val vm = HostEditViewModel("h1", repo, FakeKeyRepository())
+    val vm = HostEditViewModel("h1", repo, FakeKeyRepository(), FakeKnownHostRepository())
     val form = vm.uiState.value.form
     assertEquals("2200", form.port)
     assertTrue(form.useKey)
@@ -71,5 +72,16 @@ class HostEditViewModelTest {
     vm.onFormChange(form.copy(label = "Renamed"))
     vm.save()
     assertEquals(listOf(host.copy(label = "Renamed")), repo.state.value)
+  }
+
+  @Test
+  fun forgetHostKey_removesSavedKeyForHostPattern() = runTest {
+    val host = HostProfile(id = "h1", label = "Box", hostname = "Box", port = 2200, username = "u")
+    val known = FakeKnownHostRepository(listOf(qbase.io.lightssh.model.KnownHost("[box]:2200", "ssh-ed25519", byteArrayOf(1), "SHA256:x", 1)))
+    val vm = HostEditViewModel("h1", FakeHostRepository(listOf(host)), FakeKeyRepository(), known)
+    assertTrue(vm.uiState.value.hasSavedHostKey)
+    vm.forgetHostKey()
+    assertTrue(known.state.value.isEmpty())
+    assertFalse(vm.uiState.value.hasSavedHostKey)
   }
 }

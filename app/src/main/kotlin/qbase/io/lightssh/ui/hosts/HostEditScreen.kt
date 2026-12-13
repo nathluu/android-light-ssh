@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,7 +55,7 @@ fun HostEditScreen(hostId: String?, onDone: () -> Unit, modifier: Modifier = Mod
   val container = LocalContext.current.appContainer
   val viewModel: HostEditViewModel =
     viewModel(key = "host-edit:$hostId") {
-      HostEditViewModel(hostId, container.hostRepository, container.keyRepository)
+      HostEditViewModel(hostId, container.hostRepository, container.keyRepository, container.knownHostRepository)
     }
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val keys by viewModel.keys.collectAsStateWithLifecycle()
@@ -65,6 +68,7 @@ fun HostEditScreen(hostId: String?, onDone: () -> Unit, modifier: Modifier = Mod
     onFormChange = viewModel::onFormChange,
     onSave = viewModel::save,
     onBack = onDone,
+    onForgetHostKey = viewModel::forgetHostKey,
     modifier = modifier,
   )
 }
@@ -78,7 +82,9 @@ internal fun HostEditScreen(
   onSave: () -> Unit,
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
+  onForgetHostKey: () -> Unit = {},
 ) {
+  var confirmForget by remember { mutableStateOf(false) }
   Scaffold(
     modifier = modifier,
     topBar = {
@@ -163,7 +169,22 @@ internal fun HostEditScreen(
         )
       }
       Button(onClick = onSave, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.save)) }
+      if (uiState.hasSavedHostKey) {
+        OutlinedButton(onClick = { confirmForget = true }, modifier = Modifier.fillMaxWidth()) {
+          Text(stringResource(R.string.forget_host_key))
+        }
+      }
+      if (uiState.hostKeyForgotten) Text(stringResource(R.string.host_key_forgotten))
     }
+  }
+  if (confirmForget) {
+    AlertDialog(
+      onDismissRequest = { confirmForget = false },
+      title = { Text(stringResource(R.string.forget_host_key)) },
+      text = { Text(stringResource(R.string.forget_host_key_message)) },
+      confirmButton = { TextButton(onClick = { confirmForget = false; onForgetHostKey() }) { Text(stringResource(R.string.delete)) } },
+      dismissButton = { TextButton(onClick = { confirmForget = false }) { Text(stringResource(R.string.cancel)) } },
+    )
   }
 }
 

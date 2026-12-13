@@ -1,19 +1,55 @@
 package qbase.io.lightssh
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
-import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import kotlinx.coroutines.launch
+import qbase.io.lightssh.model.AuthMethod
+import qbase.io.lightssh.model.HostProfile
+import qbase.io.lightssh.ui.common.SecretDialog
 import qbase.io.lightssh.ui.hosts.HostEditScreen
 import qbase.io.lightssh.ui.hosts.HostListScreen
 import qbase.io.lightssh.ui.keys.KeyDetailScreen
 import qbase.io.lightssh.ui.keys.KeyListScreen
+import qbase.io.lightssh.ui.terminal.TerminalScreen
 
 @Composable
 fun MainNavigation() {
+  val context = LocalContext.current
+  val container = context.appContainer
   val backStack = rememberNavBackStack(HostList)
+  val scope = rememberCoroutineScope()
+  var passwordFor by remember { mutableStateOf<HostProfile?>(null) }
+  var askedNotifications by rememberSaveable { mutableStateOf(false) }
+  val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+  // DESIGN.md §12 connect flow: (password) → SessionManager.open → Terminal(sessionId) right away.
+  val open = { host: HostProfile, password: CharArray? ->
+    if (!askedNotifications && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+      askedNotifications = true
+      notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) // the service runs either way
+    }
+    scope.launch {
+      val id = container.sessionManager.open(host, password)
+      backStack.add(Terminal(id))
+    }
+    Unit
+  }
 
   NavDisplay(
     backStack = backStack,
@@ -25,13 +61,28 @@ fun MainNavigation() {
           HostListScreen(
             onAddHost = { backStack.add(HostEdit(null)) },
             onEditHost = { id -> backStack.add(HostEdit(id)) },
-            onConnect = { /* M5: SessionManager.open → Terminal(sessionId) */ },
+            onConnect = { host -> if (host.auth == AuthMethod.Password) passwordFor = host else open(host, null) },
+            onOpenSession = { id -> backStack.add(Terminal(id)) },
             onOpenKeys = { backStack.add(KeyList) },
           )
         }
         entry<HostEdit> { key -> HostEditScreen(hostId = key.hostId, onDone = { backStack.removeLastOrNull() }) }
+        entry<Terminal> { key -> TerminalScreen(sessionId = key.sessionId, onBack = { backStack.removeLastOrNull() }) }
         entry<KeyList> { KeyListScreen(onOpenKey = { id -> backStack.add(KeyDetail(id)) }, onBack = { backStack.removeLastOrNull() }) }
         entry<KeyDetail> { key -> KeyDetailScreen(keyId = key.keyId, onDone = { backStack.removeLastOrNull() }) }
       },
   )
+
+  passwordFor?.let { host ->
+    SecretDialog(
+      key = host.id,
+      title = stringResource(R.string.password_title),
+      message = stringResource(R.string.password_message, host.displayAddress),
+      label = stringResource(R.string.password_title),
+      onDone = { secret ->
+        passwordFor = null
+        if (secret != null) open(host, secret)
+      },
+    )
+  }
 }

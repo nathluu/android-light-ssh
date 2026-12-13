@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.update
 import qbase.io.lightssh.data.HostRepository
 import qbase.io.lightssh.data.KeyRepository
 import qbase.io.lightssh.data.KnownHostRepository
+import qbase.io.lightssh.data.Settings
+import qbase.io.lightssh.data.SettingsRepository
 import qbase.io.lightssh.model.AuthMethod
 import qbase.io.lightssh.model.HostProfile
 import qbase.io.lightssh.model.KnownHost
@@ -50,4 +52,11 @@ class FakeKnownHostRepository(initial: List<KnownHost> = emptyList()) : KnownHos
     }
 
   override suspend fun forget(hostPattern: String) = state.update { list -> list.filterNot { it.hostPattern == hostPattern } }
+}
+
+class FakeSettingsRepository(initial: Settings = Settings()) : SettingsRepository {
+  val state = MutableStateFlow(initial)
+  override val settings: Flow<Settings> = state
+
+  override suspend fun update(transform: (Settings) -> Settings) = state.update(transform)
 }

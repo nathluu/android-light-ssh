@@ -195,7 +195,13 @@ Run `./gradlew :app:connectedDebugAndroidTest` on a physical device before relea
   `TerminalSessionController` (reader thread → coalesced main-thread appends with 64 KiB
   back-pressure, ordered writer channel, debounced resize, reattach on reconnect); `TerminalPane`
   (TerminalView in `AndroidView`, clipboard, pinch zoom) and `ExtraKeysRow` (sticky one-shot Ctrl/Alt).
-- M5 Sessions + foreground service — not started (tapping a host does nothing yet).
+- **M5 Sessions — done (JVM + Docker E2E tested; service/notification untested on device).**
+  `SessionManager` (open/reconnect/disconnect/close, network loss, key passphrase prompt),
+  `SshConnectionService` (`specialUse`, "Disconnect all" action), `ServiceForegroundKeeper`,
+  `NetworkMonitor` (1.5 s grace for handovers), `TerminalScreen`, `PromptHost` dialogs, connect flow
+  with password prompt and one-time notification permission request, active sessions on the host
+  list, and "Forget saved host key" in host settings. `SessionE2ETest` drives the whole stack
+  against Docker.
 - M6 Settings screen, polish, release build — not started.
 
 ---
@@ -579,11 +585,15 @@ sealed class SshException(message: String, cause: Throwable? = null) : Exception
 
 Process-scoped (lives in `AppContainer`). Responsibilities:
 
-- `suspend fun open(hostId: String, credentials: Credentials): SessionId`
+- `suspend fun open(host: HostProfile, password: CharArray?): String` returns the id immediately;
+  the connection proceeds in `appScope`. For key hosts it decrypts the key itself and asks for the
+  passphrase through `UserPrompter` when the key kept one.
 - `val sessions: StateFlow<List<SessionInfo>>` (id, hostLabel, state, title, startedAt)
 - `fun controller(id: SessionId): TerminalSessionController?`
 - `fun close(id: SessionId)`, `fun closeAll()`
-- Starts `SshConnectionService` when the first session opens, stops it when the last one closes.
+- Starts `SshConnectionService` through a `ForegroundKeeper` interface (JVM-testable) when a session
+  opens, and stops it when nothing is connecting or connected. The service also stops itself by
+  observing `sessions`.
 
 `SessionState`: `Connecting → Connected → Disconnected(reason: SshException?)`. A
 disconnected session stays in the list (scrollback still readable) until the user dismisses

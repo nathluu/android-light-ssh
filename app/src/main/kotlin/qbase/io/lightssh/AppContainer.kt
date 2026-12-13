@@ -13,7 +13,12 @@ import qbase.io.lightssh.data.RoomKeyRepository
 import qbase.io.lightssh.data.RoomKnownHostRepository
 import qbase.io.lightssh.data.SettingsRepository
 import qbase.io.lightssh.data.db.LightSshDatabase
+import android.os.Handler
+import android.os.Looper
 import qbase.io.lightssh.security.AndroidKeystoreKeyVault
+import qbase.io.lightssh.session.NetworkMonitor
+import qbase.io.lightssh.session.ServiceForegroundKeeper
+import qbase.io.lightssh.session.SessionManager
 import qbase.io.lightssh.security.KeyManager
 import qbase.io.lightssh.security.KeyVault
 import qbase.io.lightssh.ssh.JschSshClient
@@ -37,4 +42,24 @@ class AppContainer(context: Context) {
 
   val userPrompter = UserPrompter()
   val sshClient: SshClient by lazy { JschSshClient(knownHostRepository, userPrompter) }
+
+  private val mainHandler = Handler(Looper.getMainLooper())
+
+  val sessionManager: SessionManager by lazy {
+    SessionManager(
+      sshClient = sshClient,
+      keyManager = keyManager,
+      hostRepository = hostRepository,
+      settingsRepository = settingsRepository,
+      prompter = userPrompter,
+      foreground = ServiceForegroundKeeper(appContext),
+      scope = appScope,
+      mainExecutor = { mainHandler.post(it) },
+    )
+  }
+
+  /** Called once from [LightSshApp.onCreate]. */
+  fun start() {
+    NetworkMonitor(appContext) { sessionManager.onNetworkLost() }.start()
+  }
 }

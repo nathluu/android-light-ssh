@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import qbase.io.lightssh.data.HostRepository
 import qbase.io.lightssh.data.KeyRepository
+import qbase.io.lightssh.data.KnownHostRepository
+import qbase.io.lightssh.model.KnownHost
 import qbase.io.lightssh.model.AuthMethod
 import qbase.io.lightssh.model.HostProfile
 import qbase.io.lightssh.model.SshKey
@@ -33,12 +35,16 @@ data class HostEditUiState(
   val form: HostForm = HostForm(),
   val errors: Map<String, FieldError> = emptyMap(),
   val saved: Boolean = false,
+  /** A host key is saved for this host (shown only when editing). */
+  val hasSavedHostKey: Boolean = false,
+  val hostKeyForgotten: Boolean = false,
 )
 
 class HostEditViewModel(
   private val hostId: String?,
   private val hostRepository: HostRepository,
   keyRepository: KeyRepository,
+  private val knownHostRepository: KnownHostRepository,
 ) : ViewModel() {
   private val _uiState = MutableStateFlow(HostEditUiState(isNew = hostId == null, loading = hostId != null))
   val uiState: StateFlow<HostEditUiState> = _uiState.asStateFlow()
@@ -52,11 +58,13 @@ class HostEditViewModel(
       viewModelScope.launch {
         val host = hostRepository.get(hostId)
         original = host
+        val hasKey = host != null && knownHostRepository.forPattern(KnownHost.patternFor(host.hostname, host.port)).isNotEmpty()
         _uiState.update {
           if (host == null) it.copy(loading = false, isNew = true)
           else
             it.copy(
               loading = false,
+              hasSavedHostKey = hasKey,
               form =
                 HostForm(
                   label = host.label,
@@ -69,6 +77,15 @@ class HostEditViewModel(
             )
         }
       }
+    }
+  }
+
+  /** The only way past a changed host key (DESIGN.md §8.1): forget it, then verify the new one. */
+  fun forgetHostKey() {
+    val host = original ?: return
+    viewModelScope.launch {
+      knownHostRepository.forget(KnownHost.patternFor(host.hostname, host.port))
+      _uiState.update { it.copy(hasSavedHostKey = false, hostKeyForgotten = true) }
     }
   }
 

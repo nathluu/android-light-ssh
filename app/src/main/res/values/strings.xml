@@ -67,4 +67,48 @@
         <item quantity="one">The private key will be permanently erased. %d host uses it and will need another key.</item>
         <item quantity="other">The private key will be permanently erased. %d hosts use it and will need another key.</item>
     </plurals>
+
+    <!-- Sessions -->
+    <string name="notification_channel_sessions">Active SSH sessions</string>
+    <plurals name="notification_active_sessions">
+        <item quantity="one">%d active SSH session</item>
+        <item quantity="other">%d active SSH sessions</item>
+    </plurals>
+    <string name="disconnect_all">Disconnect all</string>
+    <string name="connect">Connect</string>
+    <string name="reconnect">Reconnect</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="close_session">Close session</string>
+    <string name="active_sessions">Active sessions</string>
+    <string name="saved_hosts">Saved hosts</string>
+    <string name="session_connecting">Connecting…</string>
+    <string name="session_connected">Connected</string>
+    <string name="session_disconnected">Disconnected</string>
+    <string name="session_not_found">This session has ended.</string>
+    <string name="password_title">Password</string>
+    <string name="password_message">Password for %1$s</string>
+    <string name="key_passphrase_title">Key passphrase</string>
+    <string name="key_passphrase_message">Passphrase for key \"%1$s\"</string>
+    <string name="unknown_host_title">Unknown host</string>
+    <string name="unknown_host_message">The authenticity of %1$s can\'t be established. This is the first connection, so there\'s no saved key to compare with.</string>
+    <string name="unknown_host_hint">Compare this fingerprint with the server\'s (ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub) before trusting it.</string>
+    <string name="trust_and_connect">Trust and connect</string>
+    <string name="authentication_title">Authentication for %1$s</string>
+    <string name="forget_host_key">Forget saved host key</string>
+    <string name="forget_host_key_message">Only do this if you know why the server\'s key changed (for example, it was reinstalled). You\'ll be asked to verify the new key on the next connection.</string>
+    <string name="host_key_forgotten">Saved host key removed.</string>
+
+    <!-- SSH errors -->
+    <string name="error_disconnected">Disconnected.</string>
+    <string name="error_unknown_host">Couldn\'t find host %1$s.</string>
+    <string name="error_connection_refused">Connection refused. Check the host and port.</string>
+    <string name="error_timeout">Connection timed out.</string>
+    <string name="error_network">No network connection.</string>
+    <string name="error_host_key_rejected">Host key not trusted; not connected.</string>
+    <string name="error_host_key_changed">WARNING: the server\'s host key has CHANGED. Someone could be intercepting the connection, or the server was reinstalled. Not connected.\n\nSaved:\n%1$s\n\nPresented:\n%2$s\n\nIf the change is expected, remove the saved key in the host\'s settings.</string>
+    <string name="error_auth_failed">Authentication failed. Check the username, password or key.</string>
+    <string name="error_auth_cancelled">Authentication cancelled.</string>
+    <string name="error_key_decrypt">Couldn\'t unlock the private key. It may need to be imported again.</string>
+    <string name="error_protocol">The connection failed (SSH protocol error).</string>
+    <string name="error_connection_lost">Connection lost.</string>
 </resources>
