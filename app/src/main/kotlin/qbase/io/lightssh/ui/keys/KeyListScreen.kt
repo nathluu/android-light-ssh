@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -224,7 +225,7 @@ internal fun keyTypeLabel(key: SshKey): String =
 private fun GenerateKeyDialog(onDismiss: () -> Unit, onGenerate: (String, KeyType, Int?) -> Unit) {
   var name by remember { mutableStateOf("") }
   var type by remember { mutableStateOf(KeyType.ED25519) }
-  var rsaBits by remember { mutableStateOf(KeyCodec.DEFAULT_RSA_BITS) }
+  var rsaBits by remember { mutableIntStateOf(KeyCodec.DEFAULT_RSA_BITS) }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(stringResource(R.string.generate_key)) },

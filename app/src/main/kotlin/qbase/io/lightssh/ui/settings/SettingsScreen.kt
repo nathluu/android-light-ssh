@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -82,7 +83,7 @@ internal fun SettingsScreen(
       }
       Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val index = SCROLLBACK_STEPS.indexOfFirst { it >= settings.scrollbackLines }.let { if (it < 0) SCROLLBACK_STEPS.lastIndex else it }
-        Text(stringResource(R.string.setting_scrollback, SCROLLBACK_STEPS[index]), style = MaterialTheme.typography.titleSmall)
+        Text(pluralStringResource(R.plurals.setting_scrollback, SCROLLBACK_STEPS[index], SCROLLBACK_STEPS[index]), style = MaterialTheme.typography.titleSmall)
         Slider(
           value = index.toFloat(),
           onValueChange = { v -> onChange { it.copy(scrollbackLines = SCROLLBACK_STEPS[v.toInt()]) } },

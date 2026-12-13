@@ -75,7 +75,6 @@
         <item quantity="other">%d active SSH sessions</item>
     </plurals>
     <string name="disconnect_all">Disconnect all</string>
-    <string name="connect">Connect</string>
     <string name="reconnect">Reconnect</string>
     <string name="disconnect">Disconnect</string>
     <string name="close_session">Close session</string>
@@ -115,7 +114,10 @@
     <!-- Settings -->
     <string name="settings">Settings</string>
     <string name="setting_font_size">Font size: %1$d sp</string>
-    <string name="setting_scrollback">Scrollback: %1$d lines</string>
+    <plurals name="setting_scrollback">
+        <item quantity="one">Scrollback: %1$d line</item>
+        <item quantity="other">Scrollback: %1$d lines</item>
+    </plurals>
     <string name="setting_scrollback_hint">Applies to new sessions.</string>
     <string name="setting_keep_screen_on">Keep screen on in terminal</string>
     <string name="setting_secure_screen">Hide from screenshots and recents</string>
