@@ -20,7 +20,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.termux.terminal.TerminalSession
+import com.termux.terminal.TerminalColors
 import com.termux.terminal.TerminalSessionClient
+import com.termux.terminal.TextStyle
 import com.termux.view.TerminalView
 import qbase.io.lightssh.session.TerminalSessionController
 
@@ -71,7 +73,10 @@ fun TerminalPane(
         override fun onBell(session: TerminalSession) = Unit
 
         override fun onColorsChanged(session: TerminalSession) {
-          terminalView?.invalidate()
+          terminalView?.let { view ->
+            view.setBackgroundColor(controller.backgroundColor())
+            view.invalidate()
+          }
         }
 
         override fun onTerminalCursorStateChange(state: Boolean) = Unit
@@ -104,6 +109,7 @@ fun TerminalPane(
           isFocusable = true
           isFocusableInTouchMode = true
           setTextSize(fontPx)
+          setBackgroundColor(controller.backgroundColor())
           attachSession(controller)
           terminalView = this
           requestFocus()
@@ -127,3 +133,12 @@ fun TerminalPane(
     )
   }
 }
+
+/**
+ * Termux's renderer paints only cells whose background differs from the palette default, so the
+ * view itself must carry that default (it follows OSC 11 changes via onColorsChanged). Without it
+ * the app's light theme shows through and colors meant for a dark terminal become unreadable.
+ */
+private fun TerminalSessionController.backgroundColor(): Int =
+  emulator?.mColors?.mCurrentColors?.get(TextStyle.COLOR_INDEX_BACKGROUND)
+    ?: TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND]
