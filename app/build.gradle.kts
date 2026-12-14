@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
@@ -5,6 +7,22 @@ plugins {
   alias(libs.plugins.ksp)
   alias(libs.plugins.androidx.room)
 }
+
+// Release signing (DESIGN.md §8.4): read from the gitignored keystore.properties in the repo
+// root, falling back to LIGHTSSH_* environment variables (CI). Never commit either.
+val keystoreProperties = Properties().apply {
+  providers.fileContents(rootProject.layout.projectDirectory.file("keystore.properties"))
+    .asText.orNull?.let { load(it.reader()) }
+}
+
+fun releaseSigningValue(property: String, envVar: String): String? =
+  keystoreProperties.getProperty(property)?.takeIf { it.isNotBlank() }
+    ?: providers.environmentVariable(envVar).orNull?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = releaseSigningValue("storeFile", "LIGHTSSH_KEYSTORE")?.let { rootProject.file(it) }
+val releaseStorePassword = releaseSigningValue("storePassword", "LIGHTSSH_KEYSTORE_PASSWORD")
+val releaseKeyAlias = releaseSigningValue("keyAlias", "LIGHTSSH_KEY_ALIAS")
+val releaseKeyPassword = releaseSigningValue("keyPassword", "LIGHTSSH_KEY_PASSWORD")
 
 android {
   namespace = "qbase.io.lightssh"
@@ -18,8 +36,22 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  signingConfigs {
+    create("release") {
+      storeFile = releaseStoreFile
+      storePassword = releaseStorePassword
+      keyAlias = releaseKeyAlias
+      keyPassword = releaseKeyPassword
+      // minSdk 36 never reads v1 (JAR) signatures. With v3 on, the signer also omits the v2
+      // block (minSdk >= 28), so APKs carry v3 only; v3 allows key rotation later.
+      enableV1Signing = false
+      enableV3Signing = true
+    }
+  }
+
   buildTypes {
     release {
+      signingConfig = signingConfigs.getByName("release")
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -49,6 +81,31 @@ android {
 // E2E SSH tests run only with LIGHTSSH_E2E=1; make that an input so cached results can't hide a skip.
 tasks.withType<Test>().configureEach {
   inputs.property("lightsshE2e", providers.environmentVariable("LIGHTSSH_E2E").orElse("0"))
+}
+
+// A release APK/AAB must be signed: fail packaging when the signing values are missing.
+// Only packaging depends on this, so debug builds, tests and minifyReleaseWithR8 (the R8 check)
+// still work without a keystore.
+val checkReleaseSigning by tasks.registering {
+  val problems = buildList {
+    if (releaseStoreFile == null) add("storeFile / LIGHTSSH_KEYSTORE is not set")
+    else if (!releaseStoreFile.isFile) add("keystore file not found: $releaseStoreFile")
+    if (releaseStorePassword == null) add("storePassword / LIGHTSSH_KEYSTORE_PASSWORD is not set")
+    if (releaseKeyAlias == null) add("keyAlias / LIGHTSSH_KEY_ALIAS is not set")
+    if (releaseKeyPassword == null) add("keyPassword / LIGHTSSH_KEY_PASSWORD is not set")
+  }
+  doLast {
+    if (problems.isNotEmpty()) {
+      throw GradleException(
+        "Release signing is not configured (see README, \"Release signing\"):\n" +
+          problems.joinToString("\n") { "  - $it" },
+      )
+    }
+  }
+}
+
+tasks.matching { it.name == "packageRelease" || it.name == "signReleaseBundle" }.configureEach {
+  dependsOn(checkReleaseSigning)
 }
 
 room {

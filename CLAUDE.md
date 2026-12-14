@@ -27,7 +27,8 @@ forwarding, SFTP or the other items in DESIGN.md §1.2 unless the user asks.
 ./gradlew :app:assembleDebug              # build
 ./gradlew :app:testDebugUnitTest          # JVM unit tests
 ./gradlew :app:connectedDebugAndroidTest  # instrumented tests (needs device/emulator)
-./gradlew :app:assembleRelease            # checks R8/ProGuard rules
+./gradlew :app:minifyReleaseWithR8        # checks R8/ProGuard rules (no keystore needed)
+./gradlew :app:assembleRelease :app:bundleRelease   # signed APK + AAB; fail without release signing
 ./gradlew :terminal:testDebugUnitTest      # upstream Termux emulator tests
 tools/test-sshd/run.sh && LIGHTSSH_E2E=1 ./gradlew :app:testDebugUnitTest   # E2E vs Docker sshd
 scripts/update-terminal.sh check           # proves terminal/src has no hand edits
@@ -44,6 +45,8 @@ still pass. After moving or renaming files, also check the file count.
   zero `CharArray`/`ByteArray` secrets after use.
 - Never hand-edit vendored Termux code in `terminal/src/`: change it only through
   `terminal/patches/` + `scripts/update-terminal.sh`, as DESIGN.md §6.2.1 describes.
+- Never commit `keystore.properties`, keystores or signing passwords; never add an unsigned
+  release fallback (DESIGN.md §8.4).
 - Never disable host-key checking (`StrictHostKeyChecking=no` is forbidden).
 - New dependencies go in `gradle/libs.versions.toml` **and** the register in DESIGN.md §11.3.
 - Moving or renaming files: use plain `mv` (not `git mv -k`, which silently skips untracked

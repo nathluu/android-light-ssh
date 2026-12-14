@@ -24,7 +24,9 @@ Architecture and decisions: [docs/DESIGN.md](docs/DESIGN.md).
 
 ```sh
 ./gradlew :app:assembleDebug                 # debug APK
-./gradlew :app:assembleRelease               # R8-shrunk release APK (unsigned)
+./gradlew :app:minifyReleaseWithR8           # R8 check, no keystore needed
+./gradlew :app:assembleRelease               # signed release APK (needs release signing)
+./gradlew :app:bundleRelease                 # signed release AAB for Play (needs release signing)
 ./gradlew :app:testDebugUnitTest             # JVM unit tests
 ./gradlew :terminal:testDebugUnitTest        # upstream Termux emulator tests
 
@@ -35,6 +37,23 @@ tools/test-sshd/run.sh stop
 
 ./gradlew :app:connectedDebugAndroidTest     # instrumented tests (physical device)
 ```
+
+## Release signing
+
+Release APKs and AABs must be signed; `assembleRelease` and `bundleRelease` fail without a key.
+Create the upload key once, and back up the `.jks` file and its passwords: without them you
+can't publish updates.
+
+```sh
+keytool -genkeypair -keystore ~/keys/lightssh-release.jks -alias lightssh \
+  -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Then copy `keystore.properties.example` to `keystore.properties` (gitignored) and fill it in,
+or set `LIGHTSSH_KEYSTORE`, `LIGHTSSH_KEYSTORE_PASSWORD`, `LIGHTSSH_KEY_ALIAS` and
+`LIGHTSSH_KEY_PASSWORD` (CI). Outputs: `app/build/outputs/apk/release/app-release.apk` and
+`app/build/outputs/bundle/release/app-release.aab`. For Play, upload the AAB; with Play App
+Signing this key is the upload key.
 
 ## Vendored terminal
 
