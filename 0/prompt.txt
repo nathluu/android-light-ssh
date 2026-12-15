@@ -1,0 +1,13 @@
+Plan to add a tab next to key tab to show application running log there
+
+---
+
+go ahead with the last crash saved
+
+---
+
+use this image for the app logo
+
+---
+
+yes, delete the unused webp icons

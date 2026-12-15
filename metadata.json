@@ -1,0 +1,83 @@
+{
+  "cli_version": "0.14.0",
+  "checkpoint_id": "01M9WG4XEAYB291Y7HD384CC1J",
+  "strategy": "manual-commit",
+  "branch": "bugs/connection-refuse",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "app/src/main/ic_launcher-playstore.png",
+    "app/src/main/kotlin/qbase/io/lightssh/AppContainer.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/AppLog.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/Navigation.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/NavigationKeys.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/logging/AppLog.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/logging/AppLogBuffer.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/logging/CrashStore.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/logging/LogLevel.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/security/KeyManager.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/session/NetworkMonitor.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/session/SessionManager.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/session/SshConnectionService.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/ConnectionLog.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/JschSshClient.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/common/LogUi.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/hosts/HostListScreen.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/hosts/HostListViewModel.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/log/LogScreen.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/log/LogViewModel.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/terminal/ConnectionLogDialog.kt",
+    "app/src/main/res/drawable/ic_launcher_background.xml",
+    "app/src/main/res/drawable/ic_launcher_foreground.xml",
+    "app/src/main/res/drawable/ic_launcher_monochrome.xml",
+    "app/src/main/res/drawable/ic_more_vert.xml",
+    "app/src/main/res/drawable/ic_share.xml",
+    "app/src/main/res/mipmap-anydpi/ic_launcher.xml",
+    "app/src/main/res/mipmap-anydpi/ic_launcher_round.xml",
+    "app/src/main/res/mipmap-hdpi/ic_launcher.webp",
+    "app/src/main/res/mipmap-hdpi/ic_launcher_round.webp",
+    "app/src/main/res/mipmap-mdpi/ic_launcher.webp",
+    "app/src/main/res/mipmap-mdpi/ic_launcher_round.webp",
+    "app/src/main/res/mipmap-xhdpi/ic_launcher.webp",
+    "app/src/main/res/mipmap-xhdpi/ic_launcher_round.webp",
+    "app/src/main/res/mipmap-xxhdpi/ic_launcher.webp",
+    "app/src/main/res/mipmap-xxhdpi/ic_launcher_round.webp",
+    "app/src/main/res/mipmap-xxxhdpi/ic_launcher.webp",
+    "app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.webp",
+    "app/src/main/res/values/strings.xml",
+    "app/src/test/kotlin/qbase/io/lightssh/logging/AppLogBufferTest.kt",
+    "app/src/test/kotlin/qbase/io/lightssh/logging/CrashStoreTest.kt",
+    "app/src/test/kotlin/qbase/io/lightssh/ssh/ConnectionLogTest.kt",
+    "app/src/test/kotlin/qbase/io/lightssh/ui/log/LogViewModelTest.kt",
+    "docs/DESIGN.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 74,
+    "cache_creation_tokens": 72949,
+    "cache_read_tokens": 6236809,
+    "output_tokens": 45906,
+    "api_call_count": 37
+  },
+  "redaction": {
+    "replacements": 70,
+    "layers": {
+      "betterleaks": 49,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 21,
+      "key_context": 6,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
