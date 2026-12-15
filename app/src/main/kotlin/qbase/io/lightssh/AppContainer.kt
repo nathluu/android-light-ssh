@@ -13,9 +13,13 @@ import qbase.io.lightssh.data.RoomKeyRepository
 import qbase.io.lightssh.data.RoomKnownHostRepository
 import qbase.io.lightssh.data.SettingsRepository
 import qbase.io.lightssh.data.db.LightSshDatabase
+import qbase.io.lightssh.logging.AppLog
+import qbase.io.lightssh.logging.CrashStore
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import qbase.io.lightssh.security.AndroidKeystoreKeyVault
+import qbase.io.lightssh.session.LocalNetworkPermission
 import qbase.io.lightssh.session.NetworkMonitor
 import qbase.io.lightssh.session.ServiceForegroundKeeper
 import qbase.io.lightssh.session.SessionManager
@@ -42,8 +46,13 @@ class AppContainer(context: Context) {
   val keyManager: KeyManager by lazy { KeyManager(keyRepository, keyVault, appContext.filesDir) }
   val passwordStore: PasswordStore by lazy { PasswordStore(keyVault, appContext.filesDir) }
 
+  /** Last-crash report for the Log screen (DESIGN.md §9.2); installed first thing in [start]. */
+  val crashStore = CrashStore(appContext.filesDir, AppLog.buffer, appInfo())
+
   val userPrompter = UserPrompter()
-  val sshClient: SshClient by lazy { JschSshClient(knownHostRepository, userPrompter) }
+  val sshClient: SshClient by lazy {
+    JschSshClient(knownHostRepository, userPrompter, localNetworkAllowed = { LocalNetworkPermission.isGranted(appContext) })
+  }
 
   private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -64,6 +73,13 @@ class AppContainer(context: Context) {
 
   /** Called once from [LightSshApp.onCreate]. */
   fun start() {
+    crashStore.install()
+    AppLog.i("app", "Started: ${appInfo()}")
+    if (crashStore.lastCrash.value != null) AppLog.w("app", "The previous run crashed; see the report on the Log screen")
     NetworkMonitor(appContext) { sessionManager.onNetworkLost() }.start()
   }
+
+  private fun appInfo(): String =
+    "Light SSH ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}, ${BuildConfig.BUILD_TYPE}) on Android ${Build.VERSION.RELEASE} " +
+      "(API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}"
 }

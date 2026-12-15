@@ -10,6 +10,9 @@ sealed class SshException(message: String, cause: Throwable? = null) : Exception
 
   class NetworkUnavailable(cause: Throwable? = null) : SshException("Network unavailable", cause)
 
+  /** Android 17 local network protection: the app may not reach [host] (DESIGN.md §8.5). */
+  class LocalNetworkBlocked(val host: String) : SshException("Local network access not allowed for $host")
+
   class HostKeyRejected : SshException("Host key not accepted")
 
   class HostKeyChanged(val expectedFingerprints: List<String>, val actualFingerprint: String, val keyType: String) :

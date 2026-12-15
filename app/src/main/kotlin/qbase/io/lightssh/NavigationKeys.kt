@@ -15,3 +15,5 @@ import kotlinx.serialization.Serializable
 @Serializable data class KeyDetail(val keyId: String) : NavKey
 
 @Serializable data object Settings : NavKey
+
+@Serializable data object AppLogs : NavKey

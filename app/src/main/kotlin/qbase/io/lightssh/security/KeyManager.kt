@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import qbase.io.lightssh.data.KeyRepository
 import qbase.io.lightssh.model.KeyType
 import qbase.io.lightssh.model.SshKey
+import qbase.io.lightssh.logging.AppLog
 
 /**
  * Owns private key material: generation, import, encrypted files and deletion (DESIGN.md §8.2).
@@ -29,14 +30,16 @@ class KeyManager(
   suspend fun get(id: String): SshKey? = repository.get(id)
 
   suspend fun generate(name: String, type: KeyType, bits: Int? = null): SshKey =
-    withContext(io) { store(name, KeyCodec.generate(type, comment = name, bits = bits)) }
+    withContext(io) {
+      logged("generate") { store(name, KeyCodec.generate(type, comment = name, bits = bits)) }
+    }
 
   /** @throws KeyImportException */
   suspend fun import(name: String, privateKey: ByteArray, passphrase: CharArray?, keepPassphrase: Boolean): SshKey =
     withContext(io) {
       val pass = passphrase?.let(::utf8Bytes)
       try {
-        store(name, KeyCodec.import(privateKey, pass, keepPassphrase, comment = name))
+        logged("import") { store(name, KeyCodec.import(privateKey, pass, keepPassphrase, comment = name)) }
       } finally {
         pass?.fill(0)
       }
@@ -51,7 +54,7 @@ class KeyManager(
     withContext(io) {
       repository.delete(id)
       fileFor(id).delete()
-      Unit
+      AppLog.i("keys", "Deleted key $id")
     }
 
   /**
@@ -91,6 +94,15 @@ class KeyManager(
       material.wipe()
     }
   }
+
+  /** Logs the outcome of a key [action]: name, type and fingerprint only, never key material. */
+  private inline fun logged(action: String, block: () -> SshKey): SshKey =
+    try {
+      block().also { AppLog.i("keys", "Key $action: \"${it.name}\" ${it.type.id} ${it.fingerprintSha256}") }
+    } catch (e: Exception) {
+      AppLog.e("keys", "Key $action failed", e)
+      throw e
+    }
 
   private fun fileFor(id: String): File {
     require(id.matches(Regex("[0-9a-fA-F-]{36}"))) { "Invalid key id" }

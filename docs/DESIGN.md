@@ -123,7 +123,6 @@ Packages inside `:app` (`app/src/main/kotlin/qbase/io/lightssh/`):
 qbase.io.lightssh
 ├── LightSshApp.kt              Application subclass; builds AppContainer
 ├── AppContainer.kt             Manual DI graph (see §5)
-├── AppLog.kt                   Thin logcat wrapper, tag "LightSSH" (§14)
 ├── MainActivity.kt             Single activity; hosts Compose + Navigation 3
 ├── Navigation.kt               NavDisplay + entry provider
 ├── NavigationKeys.kt           @Serializable NavKey objects/classes
@@ -159,10 +158,18 @@ qbase.io.lightssh
 │   ├── HostKeyVerifier.kt      Bridges JSch HostKeyRepository ↔ KnownHostRepository + UI prompt
 │   ├── UserPrompter.kt         Suspending connect-thread ↔ UI prompt bridge (host keys, 2FA, passphrases)
 │   ├── ConnectionLog.kt        Per-session diagnostic log of connection steps (§9.1)
+│   ├── LocalNetwork.kt         Is a host on the local network? (Android 17 protection, §8.5)
 │   └── SshException.kt         Sealed error hierarchy (see §9)
+│
+├── logging/
+│   ├── AppLog.kt               App logger: logcat (tag "LightSSH") + in-memory AppLogBuffer (§9.2)
+│   ├── AppLogBuffer.kt         Process-wide bounded log shown on the Log screen
+│   ├── CrashStore.kt           Saves the last uncaught crash for the next run (§9.2)
+│   └── LogLevel.kt
 │
 ├── session/
 │   ├── SessionManager.kt       Process-scoped registry of live sessions
+│   ├── LocalNetworkPermission.kt  ACCESS_LOCAL_NETWORK check + app settings intent (§8.5)
 │   ├── TerminalSessionController.kt  Glues SshSession ↔ TerminalEmulator
 │   └── SshConnectionService.kt Foreground service
 │
@@ -172,7 +179,8 @@ qbase.io.lightssh
     ├── terminal/               TerminalScreen, ExtraKeysRow, TerminalViewModel
     ├── keys/                   KeyListScreen, KeyDetailScreen, GenerateKeyDialog
     ├── settings/               SettingsScreen
-    └── common/                 Shared composables, dialogs (PromptHost, SecretDialog, PasswordDialog)
+    ├── log/                    LogScreen + LogViewModel (app log, last crash; §9.2)
+    └── common/                 Shared composables, dialogs (PromptHost, SecretDialog, PasswordDialog, LocalNetworkGate)
 ```
 
 ### 4.1 Implementation progress
@@ -599,6 +607,30 @@ Fingerprints are displayed exactly like OpenSSH: `SHA256:<base64 without padding
   `checkReleaseSigning` fails `packageRelease` and `signReleaseBundle`, so no unsigned release
   APK/AAB is ever produced. v1 signing is off (minSdk 36); APKs carry a v3 signature. The AAB
   (`bundleRelease`) is the Play artifact; its key is the Play App Signing upload key.
+- Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_LOCAL_NETWORK` (§8.5),
+  `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_SPECIAL_USE` (§10.2), `POST_NOTIFICATIONS`.
+
+### 8.5 Local network access (Android 17)
+
+With targetSdk 37, Android 17 blocks traffic to local network addresses unless the user grants
+the runtime permission `ACCESS_LOCAL_NETWORK` (permission group "Nearby devices"). Blocked TCP
+connects are dropped silently and **time out**. Android 16 has no such permission and doesn't
+restrict the app (unless the developer compat flag `RESTRICT_LOCAL_NETWORK` is on), so
+everything below is skipped there (`LocalNetworkPermission.applies`, API ≥ 37). Found on a
+Samsung Galaxy A35: connections to `192.168.1.11` timed out with no host-key prompt.
+
+- **Local host** (`ssh/LocalNetwork.isLocalHost`): an mDNS `.local` name, or a name/IP whose first
+  resolved address (what JSch connects to) is private (RFC 1918), link-local or IPv6 unique-local.
+  Loopback and CGNAT are not treated as local. The lookup is blocking, so it runs on IO.
+- **Before connecting** (`ui/common/LocalNetworkGate`, used by the host list's connect flow and the
+  terminal's Reconnect): if the host is local and the permission is missing, a dialog explains
+  why, then the system prompt appears; the connect proceeds whatever the answer. It runs before
+  the password and notification prompts so system dialogs don't collide. Cancel aborts.
+- **Fail fast:** `JschSshClient` takes a `localNetworkAllowed` check (wired to
+  `LocalNetworkPermission.isGranted`). For a local host without the permission it throws
+  `SshException.LocalNetworkBlocked` right away, not after the 15 s timeout.
+- **Recovery:** the error banner says what's wrong; Reconnect asks again, and **App settings**
+  opens the app's system settings for when Android no longer shows the prompt ("Don't allow" twice).
 
 ---
 
@@ -610,6 +642,7 @@ sealed class SshException(message: String, cause: Throwable? = null) : Exception
   class ConnectionRefused(cause: Throwable) : SshException(...)
   class Timeout(cause: Throwable) : SshException(...)
   class NetworkUnavailable : SshException(...)
+  class LocalNetworkBlocked(val host: String) : SshException(...)   // §8.5
   class HostKeyRejected : SshException(...)
   class HostKeyChanged(val expectedFp: String, val actualFp: String) : SshException(...)
   class AuthFailed(val savedPasswordForgotten: Boolean = false) : SshException(...)  // §8.2.1
@@ -638,16 +671,37 @@ timeout), so every session has a `ConnectionLog`, much like `ssh -v`:
   "Connected", user disconnect, network loss, and every failure with its full cause chain
   (`ConnectionLog.failure`). `JschSshClient` logs the target and timeout, and forwards JSch's own
   INFO/WARN/ERROR messages (kex, algorithms, auth methods) through a per-instance JSch `Logger`.
-  `HostKeyVerifier` logs the server key fingerprint and the trust decision. When a connect times
-  out or is refused and the host resolves to a private/link-local address, a hint about Android 17
-  local network protection is added.
+  `HostKeyVerifier` logs the server key fingerprint and the trust decision. A connect refused for
+  lack of local network access (§8.5) is logged with the reason.
 - **Where it shows:** a log icon in the terminal top bar and a "Connection log" button on the
-  error banner open `ConnectionLogDialog`, with Copy. Every line is also mirrored to logcat
-  through `AppLog` as `[<session id prefix>] message` (`adb logcat -s LightSSH`).
+  error banner open `ConnectionLogDialog`, with Copy. Every line also goes to the app log (§9.2)
+  with the host label as its source.
 - **Rules:** never log passwords, passphrases, key material or terminal output. Hostnames,
   usernames and fingerprints are allowed. Log text is diagnostic English (like JSch's own
   messages) and isn't localized. Our exceptions are described by message, because R8 renames
   their classes.
+
+### 9.2 App log and last crash
+
+- **`AppLog`** (`logging/`) is the one logger: each call goes to logcat (tag `LightSSH`,
+  `[source] message`) and to `AppLog.buffer`, a process-wide `AppLogBuffer` (newest 2,000
+  entries, in memory only). It is a global object, like logcat, so any class can log without DI
+  plumbing. DEBUG is dropped in release; INFO and above are kept.
+- **Sources:** `app` (start-up line with app version/build type, Android version/API, device
+  maker/model), `network` (default network transport changes, loss), `service` (foreground
+  service start failure/stop), `keys` (generate/import/delete with name, type and fingerprint),
+  `hosts` (load errors), and each session's connection log (§9.1) under its host label.
+- **Log screen** (`ui/log/`, nav key `AppLogs`, log icon before the key icon on the host list):
+  All / Warnings & errors filter, follows new lines while scrolled to the end, Share (plain text
+  through the share sheet), Copy and Clear. Exported text = crash report (if any) + shown lines.
+- **Last crash:** `CrashStore.install()` (first thing in `AppContainer.start`) chains an
+  uncaught-exception handler that synchronously writes `files/last_crash.txt` (time, thread, app
+  info, stack trace, last 50 app log lines) and then calls the previous handler, so the system
+  still reports the crash. The next run loads it; the Log screen shows it as "The previous run
+  crashed" until Dismiss deletes the file. Only the last crash is kept.
+- **Privacy:** app log lines and the crash file may name hosts, users and fingerprints, never
+  secrets (same rules as §9.1). The crash file is app-private and excluded from backup
+  (`allowBackup=false`).
 
 ---
 
@@ -776,6 +830,7 @@ Navigation 3 keys (`NavigationKeys.kt`):
 @Serializable data object KeyList : NavKey
 @Serializable data class KeyDetail(val keyId: String) : NavKey
 @Serializable data object Settings : NavKey
+@Serializable data object AppLogs : NavKey                          // §9.2
 ```
 
 Screens:
@@ -788,9 +843,11 @@ Screens:
 | KeyList | keys with type + fingerprint; FAB "Generate" / "Import" |
 | KeyDetail | public key (copy/share), fingerprint, rename, delete (with "used by N hosts" warning) |
 | Settings | DataStore-backed preferences |
+| AppLogs | App log with filter, Share/Copy/Clear; previous run's crash report (§9.2) |
 
-Connect flow: tap host → if password auth and no saved password, `PasswordDialog` (with
-"Remember password") → `SessionManager.open`
+Connect flow: tap host → if it's a local network host without local network access, the
+explanation + system permission prompt (§8.5) → if password auth and no saved password,
+`PasswordDialog` (with "Remember password") → `SessionManager.open`
 → navigate to `Terminal(sessionId)` immediately, showing a "Connecting…" overlay → host-key
 prompt (if any) appears over the terminal → connected or an error banner with Retry.
 
@@ -832,8 +889,8 @@ Commands:
 - Strings go in `res/values/strings.xml`; no hard-coded user-visible text.
 - No `!!` in production code. No `GlobalScope`. Use `appScope` or `viewModelScope`.
 - Zero secrets after use: `CharArray.fill('\u0000')`, `ByteArray.fill(0)`.
-- Logging: `AppLog`, a thin `Log` wrapper that is a no-op in release for DEBUG; INFO and above
-  stay in release so connection problems can be diagnosed on users' devices (§9.1). Never log
+- Logging: only through `logging/AppLog` (logcat + the in-app log). DEBUG is a no-op in release;
+  INFO and above stay so problems can be diagnosed on users' devices (§9.1, §9.2). Never log
   secrets, key material or full terminal output.
 - Package moves: verify the file count before and after; untracked files are not protected by git.
 - When adding a dependency, put it in `gradle/libs.versions.toml` and §11.3.
@@ -859,6 +916,8 @@ Commands:
 | 2026-12-13 | Saved passwords per host: Keystore-encrypted (`PasswordStore`, same wrapping key as private keys), no biometric gate; saved only after a successful login; a rejected saved password is deleted and asked again | Biometric/screen-lock gate per use (safer, but a prompt on every connect + `androidx.biometric`), keeping a rejected password |
 | 2026-12-14 | Release signing from gitignored `keystore.properties` or `LIGHTSSH_*` env vars; release packaging fails without them; APK + AAB (Play) from the same config | Unsigned fallback (rejected: an unsigned release could slip out), committing an encrypted keystore |
 | 2026-12-15 | Per-session in-memory connection log (our steps + JSch INFO+ + failure cause chain), viewable and copyable in the terminal screen and mirrored to logcat in release (§9.1) | Logcat only (needs adb; users can't see it), a persisted log file (privacy, retention), JSch DEBUG output (too noisy) |
+| 2026-12-15 | App-wide in-memory log (`AppLog` → logcat + `AppLogBuffer`) on a Log screen next to Keys; only the last crash is persisted, as a file shown on the next run (§9.2) | In-memory only (crashes invisible without adb), a persisted rotating log file (keeps host/user names on disk, more work), reading our own logcat via `logcat -d` (process exec, fragile on OEM builds) |
+| 2026-12-15 | Android 17 local network: declare `ACCESS_LOCAL_NETWORK`, ask (explanation + system prompt) only when connecting to a local host, fail fast with `LocalNetworkBlocked` while it's missing, offer App settings (§8.5) | Asking at app start (unexplained prompt for users who never use LAN hosts), targetSdk 36 (only postpones it, and blocks Play updates later), NSD/system pickers (SSH hosts are typed addresses, not discovered services) |
 | 2026-12-13 | Terminal is always dark (Termux default palette, view background follows the emulator's default background); no color-scheme setting | Light terminal scheme as a setting (declined by the user), following the app's light/dark theme (server colors assume a dark background) |
 
 ---
@@ -873,8 +932,5 @@ Commands:
 4. ~~JSch password as `String`~~ — resolved: `setPassword(byte[])` (§7.3). Only keyboard-interactive answers still pass through `String`.
 5. **IME handling** in `TerminalView` inside Compose (insets, `adjustResize`, hardware
    keyboards) — test on a physical device early.
-6. **Android 17 local network protection** — with targetSdk 37, connections to LAN addresses
-   (e.g. `192.168.x.x`) are blocked without the runtime `ACCESS_LOCAL_NETWORK` permission and
-   just time out. Seen on a Samsung Galaxy A35 (release build). The fix (declare and request the
-   permission before connecting to a local address) is not done yet; the connection log (§9.1)
-   points at it meanwhile.
+6. ~~Android 17 local network protection~~ — resolved: `ACCESS_LOCAL_NETWORK` requested before
+   connecting to a local host (§8.5). On-device confirmation (Galaxy A35) pending.

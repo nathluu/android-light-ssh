@@ -3,7 +3,7 @@ package qbase.io.lightssh.ui.terminal
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -44,7 +44,9 @@ import qbase.io.lightssh.model.AuthMethod
 import qbase.io.lightssh.model.SessionState
 import qbase.io.lightssh.ui.common.PasswordDialog
 import qbase.io.lightssh.ssh.SshException
+import qbase.io.lightssh.ui.common.rememberLocalNetworkGate
 import qbase.io.lightssh.ui.common.sshErrorText
+import qbase.io.lightssh.session.LocalNetworkPermission
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,13 +74,19 @@ fun TerminalScreen(sessionId: String, onBack: () -> Unit, modifier: Modifier = M
     onDispose { view.keepScreenOn = false }
   }
 
+  val localNetwork = rememberLocalNetworkGate()
   val reconnect: () -> Unit = {
-    if (info?.host?.auth == AuthMethod.Password) {
-      scope.launch { if (container.passwordStore.has(info.host.id)) manager.reconnect(sessionId, null) else askPassword = true }
-    } else {
-      manager.reconnect(sessionId, null)
+    info?.host?.let { host ->
+      localNetwork.check(host) {
+        if (host.auth == AuthMethod.Password) {
+          scope.launch { if (container.passwordStore.has(host.id)) manager.reconnect(sessionId, null) else askPassword = true }
+        } else {
+          manager.reconnect(sessionId, null)
+        }
+      }
     }
   }
+  val context = LocalContext.current
 
   Scaffold(
     modifier = modifier,
@@ -125,8 +133,13 @@ fun TerminalScreen(sessionId: String, onBack: () -> Unit, modifier: Modifier = M
           Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
               Text(sshErrorText(state.reason), color = MaterialTheme.colorScheme.onErrorContainer)
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = reconnect) { Text(stringResource(R.string.reconnect)) }
+                if (state.reason is SshException.LocalNetworkBlocked) {
+                  OutlinedButton(onClick = { context.startActivity(LocalNetworkPermission.settingsIntent(context)) }) {
+                    Text(stringResource(R.string.app_settings))
+                  }
+                }
                 if (connectionLog != null) OutlinedButton(onClick = { showLog = true }) { Text(stringResource(R.string.connection_log)) }
               }
             }
