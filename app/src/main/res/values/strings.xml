@@ -88,6 +88,10 @@
     <string name="connection_log_empty">No entries yet.</string>
     <string name="connection_log_hint">Diagnostic details for this session. Copy them to report a problem; they contain no passwords or keys.</string>
     <string name="close">Close</string>
+    <string name="local_network_title">Allow local network access</string>
+    <string name="local_network_message">%1$s is on your local network. Android needs your permission before Light SSH can connect to devices on it. Next, Android will ask you to allow it (it\'s listed as Nearby devices).</string>
+    <string name="local_network_continue">Continue</string>
+    <string name="app_settings">App settings</string>
 
     <!-- App log (DESIGN.md §9.2) -->
     <string name="log">Log</string>
@@ -127,6 +131,7 @@
     <string name="error_connection_refused">Connection refused. Check the host and port.</string>
     <string name="error_timeout">Connection timed out.</string>
     <string name="error_network">No network connection.</string>
+    <string name="error_local_network">%1$s is on your local network, and Light SSH isn\'t allowed to connect to local network devices. Tap Reconnect to allow it, or turn on Nearby devices in the app\'s settings.</string>
     <string name="error_host_key_rejected">Host key not trusted; not connected.</string>
     <string name="error_host_key_changed">WARNING: the server\'s host key has CHANGED. Someone could be intercepting the connection, or the server was reinstalled. Not connected.\n\nSaved:\n%1$s\n\nPresented:\n%2$s\n\nIf the change is expected, remove the saved key in the host\'s settings.</string>
     <string name="error_auth_failed">Authentication failed. Check the username, password or key.</string>

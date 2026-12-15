@@ -1,7 +1,5 @@
 package qbase.io.lightssh.ssh
 
-import java.net.Inet6Address
-import java.net.InetAddress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,14 +52,5 @@ class ConnectionLog(
      */
     fun describe(t: Throwable): String =
       if (t is SshException) t.message.orEmpty() else listOfNotNull(t.javaClass.name, t.message).joinToString(": ")
-
-    /**
-     * True for private, link-local and unique-local addresses: the ones Android 17 local network
-     * protection blocks without the local network permission.
-     */
-    fun isLocalNetworkAddress(address: InetAddress): Boolean =
-      address.isSiteLocalAddress ||
-        address.isLinkLocalAddress ||
-        (address is Inet6Address && (address.address[0].toInt() and 0xfe) == 0xfc)
   }
 }

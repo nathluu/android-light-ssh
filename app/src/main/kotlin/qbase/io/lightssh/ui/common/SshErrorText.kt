@@ -14,6 +14,7 @@ fun sshErrorText(error: SshException?): String =
     is SshException.ConnectionRefused -> stringResource(R.string.error_connection_refused)
     is SshException.Timeout -> stringResource(R.string.error_timeout)
     is SshException.NetworkUnavailable -> stringResource(R.string.error_network)
+    is SshException.LocalNetworkBlocked -> stringResource(R.string.error_local_network, error.host)
     is SshException.HostKeyRejected -> stringResource(R.string.error_host_key_rejected)
     is SshException.HostKeyChanged ->
       stringResource(R.string.error_host_key_changed, error.expectedFingerprints.joinToString("\n"), "${error.keyType} ${error.actualFingerprint}")

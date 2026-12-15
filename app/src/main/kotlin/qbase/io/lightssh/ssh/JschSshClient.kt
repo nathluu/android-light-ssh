@@ -8,7 +8,6 @@ import com.jcraft.jsch.Session
 import com.jcraft.jsch.UIKeyboardInteractive
 import com.jcraft.jsch.UserInfo
 import java.net.ConnectException
-import java.net.InetAddress
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -24,6 +23,8 @@ import qbase.io.lightssh.logging.LogLevel
 class JschSshClient(
   private val knownHosts: KnownHostRepository,
   private val prompter: UserPrompter,
+  /** False while Android 17 local network protection blocks this app (DESIGN.md §8.5). */
+  private val localNetworkAllowed: () -> Boolean = { true },
   private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : SshClient {
 
@@ -40,6 +41,11 @@ class JschSshClient(
       log.info("Connecting to ${host.username}@${host.hostname}:${host.port} (timeout ${request.connectTimeout.inWholeSeconds} s)")
       var session: Session? = null
       try {
+        // Fail now, not after a silent connect timeout (§8.5).
+        if (!localNetworkAllowed() && LocalNetwork.isLocalHost(host.hostname)) {
+          log.warn("${host.hostname} is on the local network, and Android blocks local network connections until the app is allowed")
+          throw SshException.LocalNetworkBlocked(host.hostname)
+        }
         val credentials = request.credentials
         if (credentials is Credentials.PrivateKey) {
           val pass = credentials.passphrase?.let(::utf8)
@@ -79,11 +85,7 @@ class JschSshClient(
         JschSession(s, channel, input, output, io)
       } catch (e: Throwable) {
         session?.disconnect()
-        val error = mapError(e, verifier, host.hostname)
-        if (error is SshException.Timeout || error is SshException.ConnectionRefused || error is SshException.NetworkUnavailable) {
-          localNetworkHint(host.hostname)?.let(log::warn)
-        }
-        throw error
+        throw mapError(e, verifier, host.hostname)
       } finally {
         request.credentials.wipe()
       }
@@ -126,13 +128,6 @@ class JschSshClient(
       message.startsWith("Auth fail") || message.contains("USERAUTH fail") -> SshException.AuthFailed()
       else -> SshException.ProtocolError(e)
     }
-  }
-
-  /** Already resolved by the failed connect, so this hits the DNS cache. */
-  private fun localNetworkHint(hostname: String): String? {
-    val local = runCatching { InetAddress.getAllByName(hostname) }.getOrNull()?.firstOrNull(ConnectionLog::isLocalNetworkAddress) ?: return null
-    return "${local.hostAddress} is a local network address. Android 17 blocks local network connections " +
-      "for apps without the local network permission: check the app's permissions in Settings."
   }
 
   companion object {

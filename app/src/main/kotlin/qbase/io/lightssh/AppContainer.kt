@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import qbase.io.lightssh.security.AndroidKeystoreKeyVault
+import qbase.io.lightssh.session.LocalNetworkPermission
 import qbase.io.lightssh.session.NetworkMonitor
 import qbase.io.lightssh.session.ServiceForegroundKeeper
 import qbase.io.lightssh.session.SessionManager
@@ -49,7 +50,9 @@ class AppContainer(context: Context) {
   val crashStore = CrashStore(appContext.filesDir, AppLog.buffer, appInfo())
 
   val userPrompter = UserPrompter()
-  val sshClient: SshClient by lazy { JschSshClient(knownHostRepository, userPrompter) }
+  val sshClient: SshClient by lazy {
+    JschSshClient(knownHostRepository, userPrompter, localNetworkAllowed = { LocalNetworkPermission.isGranted(appContext) })
+  }
 
   private val mainHandler = Handler(Looper.getMainLooper())
 
