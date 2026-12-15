@@ -1,0 +1,14 @@
+on real device samsung galaxy A35, ssh connection cannot establish. There is no popup ask to trust the device same as on emulator. Let debug this issue
+
+---
+
+There is no error text display on the screen of samsung phone. It is a release build.
+"What hostname/IP and port did you use on the emulator" what does it mean?
+
+---
+
+I connect to another host on the same LAN 192.168.1.11 on port 22
+
+---
+
+add running logs to so the user can figure out the issue when need

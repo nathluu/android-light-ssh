@@ -1,0 +1,53 @@
+{
+  "cli_version": "0.14.0",
+  "checkpoint_id": "01M9WDV7KC2GWRS908713DNB4T",
+  "strategy": "manual-commit",
+  "branch": "dev",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "app/src/main/kotlin/qbase/io/lightssh/AppContainer.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/AppLog.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/session/SessionManager.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/ConnectionLog.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/HostKeyVerifier.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/JschSshClient.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/SshClient.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/terminal/ConnectionLogDialog.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/terminal/TerminalScreen.kt",
+    "app/src/main/res/drawable/ic_log.xml",
+    "app/src/main/res/values/strings.xml",
+    "app/src/test/kotlin/qbase/io/lightssh/session/SessionManagerTest.kt",
+    "app/src/test/kotlin/qbase/io/lightssh/ssh/ConnectionLogTest.kt",
+    "docs/DESIGN.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 68,
+    "cache_creation_tokens": 105651,
+    "cache_read_tokens": 2753837,
+    "output_tokens": 35922,
+    "api_call_count": 33
+  },
+  "redaction": {
+    "replacements": 52,
+    "layers": {
+      "betterleaks": 47,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 8,
+      "key_context": 3,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
