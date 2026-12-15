@@ -58,6 +58,7 @@ class AppContainer(context: Context) {
       foreground = ServiceForegroundKeeper(appContext),
       scope = appScope,
       mainExecutor = { mainHandler.post(it) },
+      logSink = AppLog::log,
     )
   }
 

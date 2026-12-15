@@ -84,6 +84,10 @@
     <string name="session_connected">Connected</string>
     <string name="session_disconnected">Disconnected</string>
     <string name="session_not_found">This session has ended.</string>
+    <string name="connection_log">Connection log</string>
+    <string name="connection_log_empty">No entries yet.</string>
+    <string name="connection_log_hint">Diagnostic details for this session. Copy them to report a problem; they contain no passwords or keys.</string>
+    <string name="close">Close</string>
     <string name="password_title">Password</string>
     <string name="password_message">Password for %1$s</string>
     <string name="remember_password">Remember password</string>

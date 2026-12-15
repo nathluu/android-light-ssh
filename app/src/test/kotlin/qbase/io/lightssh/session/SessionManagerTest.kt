@@ -144,6 +144,20 @@ class SessionManagerTest {
   }
 
   @Test
+  fun connectFailure_isLoggedWithCauseChain_withoutThePassword() = runBlocking {
+    client.outcomes += { throw SshException.Timeout(java.net.SocketTimeoutException("connect timed out")) }
+    val id = manager.open(host, "secretpw".toCharArray())
+    awaitState(id) { it is SessionState.Disconnected }
+    val log = manager.connectionLog(id)
+    assertSame(log, client.requests.single().log)
+    val messages = log?.lines?.value.orEmpty().map { it.message }
+    assertTrue(messages.toString(), "Auth: password (typed)" in messages)
+    assertTrue(messages.toString(), "Failed: Connection timed out" in messages)
+    assertTrue(messages.toString(), "  caused by: java.net.SocketTimeoutException: connect timed out" in messages)
+    assertFalse(messages.any { "secretpw" in it })
+  }
+
+  @Test
   fun remoteLogout_marksDisconnected_thenReconnectReusesController() = runBlocking {
     val first = StubSession()
     val second = StubSession()

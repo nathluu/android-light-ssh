@@ -3,10 +3,12 @@ package qbase.io.lightssh.ssh
 import com.jcraft.jsch.ChannelShell
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchException
+import com.jcraft.jsch.Logger
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.UIKeyboardInteractive
 import com.jcraft.jsch.UserInfo
 import java.net.ConnectException
+import java.net.InetAddress
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -27,8 +29,14 @@ class JschSshClient(
   override suspend fun connect(request: ConnectRequest): SshSession =
     withContext(io) {
       val host = request.host
-      val verifier = HostKeyVerifier(host.hostname, host.port, knownHosts, prompter)
-      val jsch = JSch().apply { hostKeyRepository = verifier }
+      val log = request.log
+      val verifier = HostKeyVerifier(host.hostname, host.port, knownHosts, prompter, log = log)
+      val jsch =
+        JSch().apply {
+          hostKeyRepository = verifier
+          instanceLogger = JschLogger(log)
+        }
+      log.info("Connecting to ${host.username}@${host.hostname}:${host.port} (timeout ${request.connectTimeout.inWholeSeconds} s)")
       var session: Session? = null
       try {
         val credentials = request.credentials
@@ -52,6 +60,7 @@ class JschSshClient(
         s.userInfo = PromptingUserInfo(host.hostname, passwordBytes, prompter)
         try {
           s.connect(request.connectTimeout.inWholeMilliseconds.toInt())
+          log.info("Authenticated; opening shell (${request.pty.term}, ${request.pty.cols}x${request.pty.rows})")
         } finally {
           passwordBytes?.fill(0)
           s.setPassword(null as ByteArray?)
@@ -65,10 +74,15 @@ class JschSshClient(
         val input = channel.inputStream
         val output = channel.outputStream
         channel.connect(request.connectTimeout.inWholeMilliseconds.toInt())
+        log.info("Shell open")
         JschSession(s, channel, input, output, io)
       } catch (e: Throwable) {
         session?.disconnect()
-        throw mapError(e, verifier, host.hostname)
+        val error = mapError(e, verifier, host.hostname)
+        if (error is SshException.Timeout || error is SshException.ConnectionRefused || error is SshException.NetworkUnavailable) {
+          localNetworkHint(host.hostname)?.let(log::warn)
+        }
+        throw error
       } finally {
         request.credentials.wipe()
       }
@@ -113,6 +127,13 @@ class JschSshClient(
     }
   }
 
+  /** Already resolved by the failed connect, so this hits the DNS cache. */
+  private fun localNetworkHint(hostname: String): String? {
+    val local = runCatching { InetAddress.getAllByName(hostname) }.getOrNull()?.firstOrNull(ConnectionLog::isLocalNetworkAddress) ?: return null
+    return "${local.hostAddress} is a local network address. Android 17 blocks local network connections " +
+      "for apps without the local network permission: check the app's permissions in Settings."
+  }
+
   companion object {
     // Post-quantum hybrids and curve25519 first; no SHA-1 or group1/group14-sha1 (DESIGN.md §7.3).
     const val KEX =
@@ -133,6 +154,21 @@ class JschSshClient(
       }
     }
   }
+}
+
+/** Forwards JSch's own protocol messages (INFO and above) to the session's [ConnectionLog]. */
+private class JschLogger(private val log: ConnectionLog) : Logger {
+  override fun isEnabled(level: Int) = level >= Logger.INFO
+
+  override fun log(level: Int, message: String?) =
+    log.add(
+      when (level) {
+        Logger.INFO -> ConnectionLog.Level.INFO
+        Logger.WARN -> ConnectionLog.Level.WARN
+        else -> ConnectionLog.Level.ERROR
+      },
+      message.orEmpty(),
+    )
 }
 
 /**

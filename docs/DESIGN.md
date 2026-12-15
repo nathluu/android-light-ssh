@@ -123,6 +123,7 @@ Packages inside `:app` (`app/src/main/kotlin/qbase/io/lightssh/`):
 qbase.io.lightssh
 ├── LightSshApp.kt              Application subclass; builds AppContainer
 ├── AppContainer.kt             Manual DI graph (see §5)
+├── AppLog.kt                   Thin logcat wrapper, tag "LightSSH" (§14)
 ├── MainActivity.kt             Single activity; hosts Compose + Navigation 3
 ├── Navigation.kt               NavDisplay + entry provider
 ├── NavigationKeys.kt           @Serializable NavKey objects/classes
@@ -157,6 +158,7 @@ qbase.io.lightssh
 │   ├── JschSession.kt          SshSession over a JSch ChannelShell
 │   ├── HostKeyVerifier.kt      Bridges JSch HostKeyRepository ↔ KnownHostRepository + UI prompt
 │   ├── UserPrompter.kt         Suspending connect-thread ↔ UI prompt bridge (host keys, 2FA, passphrases)
+│   ├── ConnectionLog.kt        Per-session diagnostic log of connection steps (§9.1)
 │   └── SshException.kt         Sealed error hierarchy (see §9)
 │
 ├── session/
@@ -438,6 +440,7 @@ data class ConnectRequest(
   val connectTimeout: Duration = 15.seconds,
   val keepAliveInterval: Duration = 30.seconds,
   val keepAliveMaxMissed: Int = 3,
+  val log: ConnectionLog = ConnectionLog(),  // §9.1
 )
 
 sealed interface Credentials {
@@ -624,6 +627,28 @@ sealed class SshException(message: String, cause: Throwable? = null) : Exception
 - `KeyPermanentlyInvalidatedException` from Keystore → `KeyDecryptFailed`, and the key is
   marked unusable with a "re-import required" message.
 
+### 9.1 Connection log
+
+The one-line error text can't explain *why* a connection failed (for example, a silent
+timeout), so every session has a `ConnectionLog`, much like `ssh -v`:
+
+- **Owner:** `SessionManager` creates one per session, keeps it across reconnects and drops it
+  on `close`. It lives in memory only, capped at 500 lines, and is never persisted.
+- **Content:** `SessionManager` logs auth method (never the secret), connect/reconnect,
+  "Connected", user disconnect, network loss, and every failure with its full cause chain
+  (`ConnectionLog.failure`). `JschSshClient` logs the target and timeout, and forwards JSch's own
+  INFO/WARN/ERROR messages (kex, algorithms, auth methods) through a per-instance JSch `Logger`.
+  `HostKeyVerifier` logs the server key fingerprint and the trust decision. When a connect times
+  out or is refused and the host resolves to a private/link-local address, a hint about Android 17
+  local network protection is added.
+- **Where it shows:** a log icon in the terminal top bar and a "Connection log" button on the
+  error banner open `ConnectionLogDialog`, with Copy. Every line is also mirrored to logcat
+  through `AppLog` as `[<session id prefix>] message` (`adb logcat -s LightSSH`).
+- **Rules:** never log passwords, passphrases, key material or terminal output. Hostnames,
+  usernames and fingerprints are allowed. Log text is diagnostic English (like JSch's own
+  messages) and isn't localized. Our exceptions are described by message, because R8 renames
+  their classes.
+
 ---
 
 ## 10. Session lifecycle and background execution
@@ -807,7 +832,8 @@ Commands:
 - Strings go in `res/values/strings.xml`; no hard-coded user-visible text.
 - No `!!` in production code. No `GlobalScope`. Use `appScope` or `viewModelScope`.
 - Zero secrets after use: `CharArray.fill('\u0000')`, `ByteArray.fill(0)`.
-- Logging: a thin `Log` wrapper that is a no-op in release for DEBUG/VERBOSE. Never log
+- Logging: `AppLog`, a thin `Log` wrapper that is a no-op in release for DEBUG; INFO and above
+  stay in release so connection problems can be diagnosed on users' devices (§9.1). Never log
   secrets, key material or full terminal output.
 - Package moves: verify the file count before and after; untracked files are not protected by git.
 - When adding a dependency, put it in `gradle/libs.versions.toml` and §11.3.
@@ -832,6 +858,7 @@ Commands:
 | 2026-12-12 | Keys wrapped by a Keystore AES-GCM key, not stored in Keystore directly | Keystore-resident signing keys (JSch can't use them without custom signer work) |
 | 2026-12-13 | Saved passwords per host: Keystore-encrypted (`PasswordStore`, same wrapping key as private keys), no biometric gate; saved only after a successful login; a rejected saved password is deleted and asked again | Biometric/screen-lock gate per use (safer, but a prompt on every connect + `androidx.biometric`), keeping a rejected password |
 | 2026-12-14 | Release signing from gitignored `keystore.properties` or `LIGHTSSH_*` env vars; release packaging fails without them; APK + AAB (Play) from the same config | Unsigned fallback (rejected: an unsigned release could slip out), committing an encrypted keystore |
+| 2026-12-15 | Per-session in-memory connection log (our steps + JSch INFO+ + failure cause chain), viewable and copyable in the terminal screen and mirrored to logcat in release (§9.1) | Logcat only (needs adb; users can't see it), a persisted log file (privacy, retention), JSch DEBUG output (too noisy) |
 | 2026-12-13 | Terminal is always dark (Termux default palette, view background follows the emulator's default background); no color-scheme setting | Light terminal scheme as a setting (declined by the user), following the app's light/dark theme (server colors assume a dark background) |
 
 ---
@@ -846,3 +873,8 @@ Commands:
 4. ~~JSch password as `String`~~ — resolved: `setPassword(byte[])` (§7.3). Only keyboard-interactive answers still pass through `String`.
 5. **IME handling** in `TerminalView` inside Compose (insets, `adjustResize`, hardware
    keyboards) — test on a physical device early.
+6. **Android 17 local network protection** — with targetSdk 37, connections to LAN addresses
+   (e.g. `192.168.x.x`) are blocked without the runtime `ACCESS_LOCAL_NETWORK` permission and
+   just time out. Seen on a Samsung Galaxy A35 (release build). The fix (declare and request the
+   permission before connecting to a local address) is not done yet; the connection log (§9.1)
+   points at it meanwhile.

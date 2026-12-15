@@ -15,6 +15,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,6 +57,8 @@ fun TerminalScreen(sessionId: String, onBack: () -> Unit, modifier: Modifier = M
   val info = sessions.firstOrNull { it.id == sessionId }
   val controller = remember(sessionId, info != null) { manager.controller(sessionId) }
   var askPassword by remember { mutableStateOf(false) }
+  var showLog by remember { mutableStateOf(false) }
+  val connectionLog = remember(sessionId, info != null) { manager.connectionLog(sessionId) }
   val sessionState = info?.state
   // §8.2.1: a rejected (or missing) password asks again; Remember stays ticked if a saved one was rejected.
   val savedPasswordRejected = ((sessionState as? SessionState.Disconnected)?.reason as? SshException.AuthFailed)?.savedPasswordForgotten == true
@@ -92,6 +95,9 @@ fun TerminalScreen(sessionId: String, onBack: () -> Unit, modifier: Modifier = M
             is SessionState.Disconnected -> TextButton(onClick = reconnect) { Text(stringResource(R.string.reconnect)) }
             null -> Unit
           }
+          if (connectionLog != null) {
+            IconButton(onClick = { showLog = true }) { Icon(painterResource(R.drawable.ic_log), stringResource(R.string.connection_log)) }
+          }
           IconButton(
             onClick = {
               manager.close(sessionId)
@@ -121,6 +127,7 @@ fun TerminalScreen(sessionId: String, onBack: () -> Unit, modifier: Modifier = M
               Text(sshErrorText(state.reason), color = MaterialTheme.colorScheme.onErrorContainer)
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = reconnect) { Text(stringResource(R.string.reconnect)) }
+                if (connectionLog != null) OutlinedButton(onClick = { showLog = true }) { Text(stringResource(R.string.connection_log)) }
               }
             }
           }
@@ -137,6 +144,10 @@ fun TerminalScreen(sessionId: String, onBack: () -> Unit, modifier: Modifier = M
         modifier = Modifier.weight(1f),
       )
     }
+  }
+
+  if (showLog && connectionLog != null) {
+    ConnectionLogDialog(connectionLog, title = info?.host?.displayAddress.orEmpty(), onDismiss = { showLog = false })
   }
 
   if (askPassword && info != null) {

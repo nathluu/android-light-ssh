@@ -24,6 +24,7 @@ class HostKeyVerifier(
   private val knownHosts: KnownHostRepository,
   private val prompter: UserPrompter,
   private val clock: () -> Long = System::currentTimeMillis,
+  private val log: ConnectionLog = ConnectionLog(),
 ) : HostKeyRepository {
   val pattern: String = KnownHost.patternFor(hostname, port)
 
@@ -39,20 +40,28 @@ class HostKeyVerifier(
     val keyType = keyTypeOf(key)
     val fingerprint = Fingerprints.sha256(key)
     val known = knownHosts.forPattern(pattern)
+    log.info("Server host key: $keyType $fingerprint")
     when {
-      known.any { it.keyType == keyType && it.publicKey.contentEquals(key) } -> HostKeyRepository.OK
+      known.any { it.keyType == keyType && it.publicKey.contentEquals(key) } -> {
+        log.info("Host key matches the saved key")
+        HostKeyRepository.OK
+      }
       known.isEmpty() -> {
+        log.info("No saved key for $pattern; asking the user")
         val answer = prompter.ask(PromptRequest.UnknownHostKey(hostname, port, keyType, fingerprint))
         if (answer == PromptResponse.Accept) {
           knownHosts.trust(KnownHost(pattern, keyType, key, fingerprint, clock()))
+          log.info("Host key trusted and saved")
           HostKeyRepository.OK
         } else {
           rejected = true
+          log.warn("Host key not trusted (rejected or no answer)")
           HostKeyRepository.NOT_INCLUDED
         }
       }
       else -> {
         mismatch = SshException.HostKeyChanged(known.map { "${it.keyType} ${it.fingerprintSha256}" }, fingerprint, keyType)
+        log.error("Host key does NOT match the saved key: ${known.joinToString { "${it.keyType} ${it.fingerprintSha256}" }}")
         HostKeyRepository.CHANGED
       }
     }

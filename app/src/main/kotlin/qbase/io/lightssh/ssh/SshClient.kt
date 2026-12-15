@@ -22,6 +22,8 @@ class ConnectRequest(
   val connectTimeout: Duration = 15.seconds,
   val keepAliveInterval: Duration = 30.seconds,
   val keepAliveMaxMissed: Int = 3,
+  /** Receives the connection steps and JSch's protocol messages (DESIGN.md §9.1). */
+  val log: ConnectionLog = ConnectionLog(),
 )
 
 /** Secrets are zeroed by the client once authentication finishes (success or failure). */

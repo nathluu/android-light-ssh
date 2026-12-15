@@ -1,6 +1,7 @@
 package qbase.io.lightssh.session
 
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +18,7 @@ import qbase.io.lightssh.model.SessionState
 import qbase.io.lightssh.security.KeyManager
 import qbase.io.lightssh.security.PasswordStore
 import qbase.io.lightssh.ssh.ConnectRequest
+import qbase.io.lightssh.ssh.ConnectionLog
 import qbase.io.lightssh.ssh.Credentials
 import qbase.io.lightssh.ssh.PromptRequest
 import qbase.io.lightssh.ssh.PromptResponse
@@ -56,8 +58,10 @@ class SessionManager(
   private val scope: CoroutineScope,
   private val mainExecutor: (Runnable) -> Unit,
   private val clock: () -> Long = System::currentTimeMillis,
+  /** Where every session's connection log is mirrored (logcat in the app). */
+  private val logSink: (ConnectionLog.Level, String) -> Unit = { _, _ -> },
 ) {
-  private class Entry(val controller: TerminalSessionController) {
+  private class Entry(val controller: TerminalSessionController, val log: ConnectionLog) {
     @Volatile var transport: SshSession? = null
     var job: Job? = null
     var watcher: Job? = null
@@ -69,6 +73,9 @@ class SessionManager(
 
   fun controller(id: String): TerminalSessionController? = synchronized(entries) { entries[id]?.controller }
 
+  /** The session's connection log (DESIGN.md §9.1); kept across reconnects, dropped on [close]. */
+  fun connectionLog(id: String): ConnectionLog? = synchronized(entries) { entries[id]?.log }
+
   /**
    * Opens a session and returns its id right away; the connection proceeds in the background and
    * [sessions] reports its state. For password hosts, a null [password] means "use the saved one".
@@ -78,7 +85,9 @@ class SessionManager(
     val rows = settingsRepository.settings.first().scrollbackLines
     val id = UUID.randomUUID().toString()
     val controller = TerminalSessionController(rows, scope, mainExecutor).apply { mSessionName = host.label }
-    synchronized(entries) { entries[id] = Entry(controller) }
+    val tag = id.take(8)
+    val log = ConnectionLog(clock = clock) { level, message -> logSink(level, "[$tag] $message") }
+    synchronized(entries) { entries[id] = Entry(controller, log) }
     _sessions.update { it + SessionInfo(id, host, SessionState.Connecting, startedAt = clock()) }
     foreground.start()
     connect(id, host, password, remember)
@@ -89,6 +98,7 @@ class SessionManager(
   fun reconnect(id: String, password: CharArray?, remember: Boolean = false) {
     val info = _sessions.value.firstOrNull { it.id == id } ?: return
     if (info.state !is SessionState.Disconnected) return
+    connectionLog(id)?.info("Reconnecting")
     setState(id, SessionState.Connecting)
     foreground.start()
     connect(id, info.host, password, remember)
@@ -99,6 +109,7 @@ class SessionManager(
   /** Disconnects but keeps the session (and its scrollback) listed. */
   fun disconnect(id: String) {
     val entry = synchronized(entries) { entries[id] } ?: return
+    if (_sessions.value.firstOrNull { it.id == id }?.state !is SessionState.Disconnected) entry.log.info("Disconnected by the user")
     entry.job?.cancel()
     entry.watcher?.cancel()
     entry.controller.finishIfRunning()
@@ -120,6 +131,7 @@ class SessionManager(
   fun onNetworkLost() {
     _sessions.value.filter { it.state == SessionState.Connected || it.state == SessionState.Connecting }.forEach { info ->
       val entry = synchronized(entries) { entries[info.id] } ?: return@forEach
+      entry.log.warn("Network lost")
       entry.job?.cancel()
       entry.watcher?.cancel()
       entry.controller.finishIfRunning()
@@ -134,11 +146,12 @@ class SessionManager(
     val usesSavedPassword = host.auth == AuthMethod.Password && password == null
     entry.job =
       scope.launch {
+        val log = entry.log
         val result = runCatching {
-          val credentials = credentialsFor(host, password)
+          val credentials = credentialsFor(host, password, log)
           val size = entry.controller.currentSize()
           val pty = if (size != null) PtySpec(cols = size[0], rows = size[1], widthPx = size[2], heightPx = size[3]) else PtySpec()
-          sshClient.connect(ConnectRequest(host, credentials, pty))
+          sshClient.connect(ConnectRequest(host, credentials, pty, log = log))
         }
         // §8.2.1: save only a password the server accepted; forget a saved one it rejected.
         try {
@@ -155,6 +168,8 @@ class SessionManager(
               error is SshException -> error
               else -> SshException.ProtocolError(error)
             }
+          if (error is CancellationException) log.info("Connect cancelled") else log.failure(reason)
+          if (savedRejected) log.warn("The server rejected the saved password, so it has been forgotten")
           if (synchronized(entries) { entries.containsKey(id) }) setState(id, SessionState.Disconnected(reason))
           updateForeground()
           return@launch
@@ -165,11 +180,13 @@ class SessionManager(
         }
         entry.transport = session
         entry.controller.attach(session)
+        log.info("Connected")
         setState(id, SessionState.Connected)
         hostRepository.markConnected(host.id, clock())
         entry.watcher = scope.launch {
           val end = session.state.first { it is SessionState.Disconnected } as SessionState.Disconnected
           if (entry.transport === session) {
+            end.reason?.let(log::failure) ?: log.info("Session ended")
             setState(id, end)
             updateForeground()
           }
@@ -177,13 +194,17 @@ class SessionManager(
       }
   }
 
-  private suspend fun credentialsFor(host: HostProfile, password: CharArray?): Credentials =
+  private suspend fun credentialsFor(host: HostProfile, password: CharArray?, log: ConnectionLog): Credentials =
     when (val auth = host.auth) {
       // The client wipes the credentials after connect; a missing password surfaces as AuthFailed so the UI asks.
-      AuthMethod.Password -> Credentials.Password(password?.copyOf() ?: passwordStore.load(host.id) ?: throw SshException.AuthFailed())
+      AuthMethod.Password -> {
+        log.info(if (password != null) "Auth: password (typed)" else "Auth: password (saved)")
+        Credentials.Password(password?.copyOf() ?: passwordStore.load(host.id) ?: throw SshException.AuthFailed())
+      }
       is AuthMethod.PublicKey -> {
         val keyId = auth.keyId ?: throw SshException.KeyDecryptFailed(IllegalStateException("host has no key"))
         val key = keyManager.get(keyId) ?: throw SshException.KeyDecryptFailed(IllegalStateException("key deleted"))
+        log.info("Auth: key \"${key.name}\"")
         val bytes =
           try {
             keyManager.decryptPrivateKey(keyId)
