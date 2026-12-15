@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import qbase.io.lightssh.data.HostRepository
 import qbase.io.lightssh.data.SettingsRepository
+import qbase.io.lightssh.logging.LogLevel
 import qbase.io.lightssh.model.AuthMethod
 import qbase.io.lightssh.model.HostProfile
 import qbase.io.lightssh.model.SessionState
@@ -58,8 +59,8 @@ class SessionManager(
   private val scope: CoroutineScope,
   private val mainExecutor: (Runnable) -> Unit,
   private val clock: () -> Long = System::currentTimeMillis,
-  /** Where every session's connection log is mirrored (logcat in the app). */
-  private val logSink: (ConnectionLog.Level, String) -> Unit = { _, _ -> },
+  /** Where every session's connection log is mirrored as (level, source, message): the app log (§9.2). */
+  private val logSink: (LogLevel, String, String) -> Unit = { _, _, _ -> },
 ) {
   private class Entry(val controller: TerminalSessionController, val log: ConnectionLog) {
     @Volatile var transport: SshSession? = null
@@ -85,8 +86,7 @@ class SessionManager(
     val rows = settingsRepository.settings.first().scrollbackLines
     val id = UUID.randomUUID().toString()
     val controller = TerminalSessionController(rows, scope, mainExecutor).apply { mSessionName = host.label }
-    val tag = id.take(8)
-    val log = ConnectionLog(clock = clock) { level, message -> logSink(level, "[$tag] $message") }
+    val log = ConnectionLog(clock = clock) { level, message -> logSink(level, host.label, message) }
     synchronized(entries) { entries[id] = Entry(controller, log) }
     _sessions.update { it + SessionInfo(id, host, SessionState.Connecting, startedAt = clock()) }
     foreground.start()

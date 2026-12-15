@@ -18,6 +18,7 @@ import qbase.io.lightssh.MainActivity
 import qbase.io.lightssh.R
 import qbase.io.lightssh.appContainer
 import qbase.io.lightssh.model.SessionState
+import qbase.io.lightssh.logging.AppLog
 
 /**
  * Keeps the process at foreground priority while sessions are open (DESIGN.md §10.2).
@@ -103,9 +104,10 @@ class SshConnectionService : Service() {
 class ServiceForegroundKeeper(private val context: Context) : ForegroundKeeper {
   override fun start() {
     runCatching { context.startForegroundService(Intent(context, SshConnectionService::class.java)) }
+      .onFailure { AppLog.e("service", "Could not start the foreground service; sessions may stop in the background", it) }
   }
 
   override fun stop() {
-    context.stopService(Intent(context, SshConnectionService::class.java))
+    if (context.stopService(Intent(context, SshConnectionService::class.java))) AppLog.i("service", "Foreground service stopped")
   }
 }

@@ -88,6 +88,20 @@
     <string name="connection_log_empty">No entries yet.</string>
     <string name="connection_log_hint">Diagnostic details for this session. Copy them to report a problem; they contain no passwords or keys.</string>
     <string name="close">Close</string>
+
+    <!-- App log (DESIGN.md §9.2) -->
+    <string name="log">Log</string>
+    <string name="log_filter_all">All</string>
+    <string name="log_filter_problems">Warnings &amp; errors</string>
+    <string name="log_empty">Nothing logged yet.</string>
+    <string name="log_clear">Clear log</string>
+    <string name="log_more">More options</string>
+    <string name="log_share_chooser">Share log</string>
+    <string name="log_hint">What the app did since it started. Share it to report a problem; it contains no passwords or keys, but does name your hosts and users.</string>
+    <string name="log_crash_title">The previous run crashed</string>
+    <string name="log_crash_show">Show report</string>
+    <string name="log_crash_hide">Hide report</string>
+    <string name="log_crash_dismiss">Dismiss</string>
     <string name="password_title">Password</string>
     <string name="password_message">Password for %1$s</string>
     <string name="remember_password">Remember password</string>

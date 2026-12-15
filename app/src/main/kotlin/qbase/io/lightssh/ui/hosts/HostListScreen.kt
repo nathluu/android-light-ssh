@@ -56,6 +56,7 @@ fun HostListScreen(
   onConnect: (HostProfile) -> Unit,
   onOpenSession: (String) -> Unit,
   onOpenKeys: () -> Unit,
+  onOpenLog: () -> Unit,
   onOpenSettings: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -73,6 +74,7 @@ fun HostListScreen(
     sessions = sessions,
     onOpenSession = onOpenSession,
     onOpenSettings = onOpenSettings,
+    onOpenLog = onOpenLog,
     modifier = modifier,
   )
 }
@@ -90,6 +92,7 @@ internal fun HostListScreen(
   sessions: List<SessionInfo> = emptyList(),
   onOpenSession: (String) -> Unit = {},
   onOpenSettings: () -> Unit = {},
+  onOpenLog: () -> Unit = {},
 ) {
   var pendingDelete by remember { mutableStateOf<HostProfile?>(null) }
 
@@ -99,6 +102,9 @@ internal fun HostListScreen(
       CenterAlignedTopAppBar(
         title = { Text(stringResource(R.string.app_name)) },
         actions = {
+          IconButton(onClick = onOpenLog) {
+            Icon(painterResource(R.drawable.ic_log), contentDescription = stringResource(R.string.log))
+          }
           IconButton(onClick = onOpenKeys) {
             Icon(painterResource(R.drawable.ic_key), contentDescription = stringResource(R.string.keys))
           }

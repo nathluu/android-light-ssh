@@ -25,6 +25,7 @@ import qbase.io.lightssh.ui.hosts.HostEditScreen
 import qbase.io.lightssh.ui.hosts.HostListScreen
 import qbase.io.lightssh.ui.keys.KeyDetailScreen
 import qbase.io.lightssh.ui.keys.KeyListScreen
+import qbase.io.lightssh.ui.log.LogScreen
 import qbase.io.lightssh.ui.settings.SettingsScreen
 import qbase.io.lightssh.ui.terminal.TerminalScreen
 
@@ -67,6 +68,7 @@ fun MainNavigation() {
             },
             onOpenSession = { id -> backStack.add(Terminal(id)) },
             onOpenKeys = { backStack.add(KeyList) },
+            onOpenLog = { backStack.add(AppLogs) },
             onOpenSettings = { backStack.add(Settings) },
           )
         }
@@ -75,6 +77,7 @@ fun MainNavigation() {
         entry<KeyList> { KeyListScreen(onOpenKey = { id -> backStack.add(KeyDetail(id)) }, onBack = { backStack.removeLastOrNull() }) }
         entry<KeyDetail> { key -> KeyDetailScreen(keyId = key.keyId, onDone = { backStack.removeLastOrNull() }) }
         entry<Settings> { SettingsScreen(onBack = { backStack.removeLastOrNull() }) }
+        entry<AppLogs> { LogScreen(onBack = { backStack.removeLastOrNull() }) }
       },
   )
 

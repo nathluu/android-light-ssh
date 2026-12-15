@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import qbase.io.lightssh.logging.LogLevel
 
 class ConnectionLogTest {
   @Test
@@ -29,7 +30,7 @@ class ConnectionLogTest {
       ),
       log.lines.value.map { it.message },
     )
-    assertTrue(log.lines.value.all { it.level == ConnectionLog.Level.ERROR })
+    assertTrue(log.lines.value.all { it.level == LogLevel.ERROR })
   }
 
   @Test

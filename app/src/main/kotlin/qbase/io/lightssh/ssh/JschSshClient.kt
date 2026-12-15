@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import qbase.io.lightssh.data.KnownHostRepository
+import qbase.io.lightssh.logging.LogLevel
 
 /** [SshClient] backed by JSch (DESIGN.md §7.3). The only place that sees [JSchException]. */
 class JschSshClient(
@@ -163,9 +164,9 @@ private class JschLogger(private val log: ConnectionLog) : Logger {
   override fun log(level: Int, message: String?) =
     log.add(
       when (level) {
-        Logger.INFO -> ConnectionLog.Level.INFO
-        Logger.WARN -> ConnectionLog.Level.WARN
-        else -> ConnectionLog.Level.ERROR
+        Logger.INFO -> LogLevel.INFO
+        Logger.WARN -> LogLevel.WARN
+        else -> LogLevel.ERROR
       },
       message.orEmpty(),
     )
