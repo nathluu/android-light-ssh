@@ -1,0 +1,63 @@
+{
+  "cli_version": "0.14.0",
+  "checkpoint_id": "01M9WHFDEBHTMRC67WPH2YCP7X",
+  "strategy": "manual-commit",
+  "branch": "bugs/connection-refuse",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "app/src/main/AndroidManifest.xml",
+    "app/src/main/kotlin/qbase/io/lightssh/AppContainer.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/Navigation.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/session/LocalNetworkPermission.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/ConnectionLog.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/JschSshClient.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/LocalNetwork.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/SshException.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/common/LocalNetworkGate.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/common/SshErrorText.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/terminal/TerminalScreen.kt",
+    "app/src/main/res/values/strings.xml",
+    "app/src/test/kotlin/qbase/io/lightssh/ssh/ConnectionLogTest.kt",
+    "app/src/test/kotlin/qbase/io/lightssh/ssh/JschSshClientTest.kt",
+    "app/src/test/kotlin/qbase/io/lightssh/ssh/LocalNetworkTest.kt",
+    "docs/DESIGN.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 24865,
+    "cache_read_tokens": 2594045,
+    "output_tokens": 21519,
+    "api_call_count": 12,
+    "subagent_tokens": {
+      "input_tokens": 4,
+      "cache_creation_tokens": 11367,
+      "cache_read_tokens": 3938,
+      "output_tokens": 3086,
+      "api_call_count": 2
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 78,
+    "layers": {
+      "betterleaks": 50,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 27,
+      "key_context": 7,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

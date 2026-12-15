@@ -1,0 +1,81 @@
+{
+  "cli_version": "0.14.0",
+  "checkpoint_id": "01M9WHFDEBHTMRC67WPH2YCP7X",
+  "session_id": "5dd87b98-4a89-44c1-be84-d565742e5e36",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-15T09:45:26.986043694Z",
+  "branch": "bugs/connection-refuse",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    "app/src/main/AndroidManifest.xml",
+    "app/src/main/kotlin/qbase/io/lightssh/AppContainer.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/Navigation.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/session/LocalNetworkPermission.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/ConnectionLog.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/JschSshClient.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/LocalNetwork.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ssh/SshException.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/common/LocalNetworkGate.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/common/SshErrorText.kt",
+    "app/src/main/kotlin/qbase/io/lightssh/ui/terminal/TerminalScreen.kt",
+    "app/src/main/res/values/strings.xml",
+    "app/src/test/kotlin/qbase/io/lightssh/ssh/ConnectionLogTest.kt",
+    "app/src/test/kotlin/qbase/io/lightssh/ssh/JschSshClientTest.kt",
+    "app/src/test/kotlin/qbase/io/lightssh/ssh/LocalNetworkTest.kt",
+    "docs/DESIGN.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "9c5f7d00a7ea",
+  "checkpoint_transcript_start": 832,
+  "transcript_lines_at_start": 832,
+  "compact_transcript_start": 89,
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 24865,
+    "cache_read_tokens": 2594045,
+    "output_tokens": 21519,
+    "api_call_count": 12,
+    "subagent_tokens": {
+      "input_tokens": 4,
+      "cache_creation_tokens": 11367,
+      "cache_read_tokens": 3938,
+      "output_tokens": 3086,
+      "api_call_count": 2
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 166,
+    "cache_creation_tokens": 203465,
+    "cache_read_tokens": 11584691,
+    "output_tokens": 103347,
+    "api_call_count": 82,
+    "subagent_tokens": {
+      "input_tokens": 4,
+      "cache_creation_tokens": 11367,
+      "cache_read_tokens": 3938,
+      "output_tokens": 3086,
+      "api_call_count": 2
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 78,
+    "layers": {
+      "betterleaks": 50,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 27,
+      "key_context": 7,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 9
+  }
+}

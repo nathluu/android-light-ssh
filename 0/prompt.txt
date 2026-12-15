@@ -1,0 +1,14 @@
+after adding logs, here what I got
+
+<pasted_content id="1e32">
+Light SSH connection log: dietpi@192.168.1.11
+16:30:28.767 INFO  Auth: password (saved)
+16:30:28.777 INFO  Connecting to dietpi@192.168.1.11:22 (timeout 15 s)
+16:30:28.779 INFO  Connecting to 192.168.1.11 port 22
+16:30:43.796 WARN  192.168.1.11 is a local network address. Android 17 blocks local network connections for apps without the local network permission: check the app's permissions in Settings.
+16:30:43.796 ERROR Failed: Connection timed out
+16:30:43.797 ERROR   caused by: com.jcraft.jsch.JSchException: timeout: socket is not established
+16:30:43.798 ERROR   caused by: java.net.SocketTimeoutException: failed to connect to /192.168.1.11 (port 22) from /192.168.1.182 (port 46952) after 15000ms
+</pasted_content id="1e32">
+
+It seems like what you mentioned about local network permission
